@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import {
-  Search as SearchIcon,
   ArrowLeft,
   TriangleAlert,
   Maximize,
   Play,
   RefreshCw,
 } from '@lucide/vue';
+import SearchBar from '@/components/SearchBar.vue';
 
 // Videos play through YouTube's official embed player. Piped (an open
 // YouTube front-end whose API answers with permissive CORS) covers the rest
@@ -441,17 +441,14 @@ onBeforeUnmount(() => {
 
     <!-- ============ browse ============ -->
     <div v-else class="browseView">
-      <form class="searchWrap" role="search" @submit.prevent="runSearch">
-        <SearchIcon class="searchIcon" aria-hidden="true" />
-        <label class="visuallyHidden" for="watchSearch">Search videos</label>
-        <input
-          id="watchSearch"
-          v-model="searchInput"
-          type="search"
-          placeholder="Search for videos..."
-          autocomplete="off"
-        />
-      </form>
+      <SearchBar
+        class="watchSearch"
+        id="watchSearch"
+        v-model="searchInput"
+        label="Search videos"
+        placeholder="Search for videos..."
+        @submit="runSearch"
+      />
 
       <p v-if="loading" class="statusLine" role="status">Loading…</p>
       <p v-else-if="loadError" class="pageError" role="alert">
@@ -503,20 +500,15 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--sg-surface-hover) transparent;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   box-sizing: border-box;
   padding: 22px clamp(12px, 3vw, 32px) 36px;
   animation: fadeIn 200ms ease-out both;
 }
 
 .watchPage::-webkit-scrollbar {
-  width: 8px;
-}
-
-.watchPage::-webkit-scrollbar-thumb {
-  background: var(--sg-surface-hover);
-  border-radius: 4px;
+  display: none;
 }
 
 /* ---------- player: same window + bottom tab as the cloud apps ---------- */
@@ -588,7 +580,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--sg-surface-raised);
+  background: var(--sg-surface);
   color: var(--sg-text-muted);
 }
 
@@ -676,51 +668,8 @@ onBeforeUnmount(() => {
   margin: 0 auto;
 }
 
-.searchWrap {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  box-sizing: border-box;
-  height: 48px;
-  padding: 0 16px;
+.watchSearch {
   margin-bottom: 26px;
-  border: 2px solid var(--sg-border);
-  border-radius: 14px;
-  background: var(--sg-surface-raised);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
-  transition: border-color 0.15s, box-shadow 0.15s;
-}
-
-.searchWrap:focus-within {
-  border-color: var(--sg-accent);
-  box-shadow:
-    0 0 0 3px color-mix(in srgb, var(--sg-accent) 28%, transparent),
-    0 6px 16px rgba(0, 0, 0, 0.22);
-}
-
-.searchIcon {
-  flex: 0 0 auto;
-  width: 18px;
-  height: 18px;
-  color: var(--sg-text-muted);
-}
-
-.searchWrap input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  color: var(--sg-text);
-  font-family: inherit;
-  font-size: 15px;
-}
-
-.searchWrap input:focus {
-  outline: none;
-}
-
-.searchWrap input::placeholder {
-  color: var(--sg-text-muted);
 }
 
 .videoGrid {
@@ -868,18 +817,6 @@ onBeforeUnmount(() => {
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-}
-
-.visuallyHidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
 }
 
 @keyframes fadeIn {
