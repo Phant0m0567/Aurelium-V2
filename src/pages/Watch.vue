@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import {
   ArrowLeft,
   TriangleAlert,
@@ -8,14 +8,6 @@ import {
   RefreshCw,
 } from '@lucide/vue';
 import SearchBar from '@/components/SearchBar.vue';
-
-// Videos play through YouTube's official embed player. Piped (an open
-// YouTube front-end whose API answers with permissive CORS) covers the rest
-// client-side: trending, search, pagination, and the title/thumbnail shown in
-// the bottom tab. Requests are hedged: the instance that worked last gets a
-// small head start, then every other instance races in parallel and the first
-// useful answer wins. Losers get aborted, so a dead instance never stalls the
-// page.
 
 const INSTANCES = [
   'https://api.piped.private.coffee',
@@ -48,7 +40,6 @@ type Video = {
   shortDescription?: string;
 };
 
-// only the cosmetics of /streams are used — playback itself is the embed
 type Streams = {
   title: string;
   thumbnailUrl?: string;
@@ -123,9 +114,7 @@ async function piped<T>(path: string): Promise<T> {
     workingInstance = winner.base;
     try {
       localStorage.setItem(INSTANCE_KEY, winner.base);
-    } catch {
-      /* private mode */
-    }
+    } catch {}
     return winner.data;
   } catch {
     throw new Error('unreachable');
@@ -162,29 +151,10 @@ function apiVideoToCard(v: SearchItem): Video {
   };
 }
 
-async function loadTrending() {
-  if (watching.value) return;
-  loading.value = true;
-  loadError.value = '';
-  visibleCount.value = PAGE_SIZE;
-  nextpage.value = null;
-  try {
-    const data = await piped<SearchItem[]>('/trending?region=US');
-    videos.value = data.map(apiVideoToCard);
-    searchQuery.value = '';
-  } catch {
-    loadError.value = "Couldn't load videos right now.";
-    videos.value = [];
-  } finally {
-    loading.value = false;
-  }
-}
-
 async function runSearch() {
   const q = searchInput.value.trim();
   if (!q) return;
 
-  // a pasted YouTube link jumps straight to the player
   const direct = parseYouTubeUrl(q);
   if (direct) {
     void openWatch(direct);
@@ -212,8 +182,6 @@ async function runSearch() {
   }
 }
 
-/** Reveal the next 30; if the buffer is used up but the search has more
- * pages, fetch the next one before revealing. */
 async function loadMore() {
   if (visibleCount.value < videos.value.length) {
     visibleCount.value += PAGE_SIZE;
@@ -238,7 +206,6 @@ async function loadMore() {
     nextpage.value = data.nextpage ?? null;
     visibleCount.value += PAGE_SIZE;
   } catch {
-    // a dead instance hiccuped — clicking again retries
   } finally {
     moreLoading.value = false;
   }
@@ -268,18 +235,12 @@ async function openWatch(id: string, hint?: { title?: string; thumbnail?: string
   watchLoading.value = true;
   iframeKey.value++;
   armWatchdog();
-  // best effort: pretty title + thumbnail for the tab once metadata lands.
-  // the player itself is the official embed, so this never blocks playback
   try {
     const data = await piped<Streams>(`/streams/${id}`);
     if (watchingId.value === id) watching.value = data;
-  } catch {
-    // cosmetic only — the tab keeps the hint title instead
-  }
+  } catch {}
 }
 
-// safety net so the load bar never spins forever if the embed never fires
-// its load event (blocked network, hung connection)
 let loadWatchdog: number | undefined;
 
 function armWatchdog() {
@@ -306,9 +267,7 @@ async function enterFullscreen() {
   if (!frame) return;
   try {
     await frame.requestFullscreen();
-  } catch {
-    /* fullscreen refused — the pill buttons still work inline */
-  }
+  } catch {}
 }
 
 function closeWatch() {
@@ -331,8 +290,6 @@ function formatDuration(total: number): string {
 
 function timeAgo(uploaded?: number, uploadedDate?: string): string {
   if (uploadedDate) return uploadedDate;
-  // Piped reports 0 (or a stale epoch) when the date is unknown — show nothing
-  // rather than a nonsense "56 years ago"
   if (!uploaded || uploaded < 60) return '';
   const seconds = Math.max(0, Date.now() / 1000 - uploaded);
   const steps: [number, string][] = [
@@ -360,28 +317,13 @@ function metaLine(v: Video): string {
   return parts.join(' · ');
 }
 
-let reloadTimer: number | undefined;
-onMounted(() => {
-  void loadTrending();
-  window.addEventListener(
-    'online',
-    () => {
-      window.clearTimeout(reloadTimer);
-      reloadTimer = window.setTimeout(() => void loadTrending(), 800);
-    },
-    { once: true },
-  );
-});
-
 onBeforeUnmount(() => {
-  window.clearTimeout(reloadTimer);
   window.clearTimeout(loadWatchdog);
 });
 </script>
 
 <template>
   <div class="watchPage">
-    <!-- ============ player ============ -->
     <div v-if="watchingId" class="playerStage" role="dialog" aria-label="Video player">
       <div ref="windowEl" class="playerWindow">
         <div v-if="watchLoading" class="loadBar" aria-hidden="true"></div>
@@ -439,7 +381,6 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- ============ browse ============ -->
     <div v-else class="browseView">
       <SearchBar
         class="watchSearch"
@@ -454,7 +395,7 @@ onBeforeUnmount(() => {
       <p v-else-if="loadError" class="pageError" role="alert">
         <TriangleAlert aria-hidden="true" />
         {{ loadError }}
-        <button class="retryBtn" type="button" @click="loadTrending">Retry</button>
+        <button class="retryBtn" type="button" @click="runSearch">Retry</button>
       </p>
 
       <div v-if="!loading" class="videoGrid" aria-label="Videos">
@@ -487,7 +428,7 @@ onBeforeUnmount(() => {
       </button>
 
       <p v-if="!loading && !loadError && videos.length === 0" class="statusLine">
-        Nothing here yet — try a search.
+        Search something already...
       </p>
     </div>
   </div>
@@ -510,8 +451,6 @@ onBeforeUnmount(() => {
 .watchPage::-webkit-scrollbar {
   display: none;
 }
-
-/* ---------- player: same window + bottom tab as the cloud apps ---------- */
 
 .playerStage {
   position: absolute;
@@ -659,8 +598,6 @@ onBeforeUnmount(() => {
 .spinning {
   animation: spin 0.9s linear infinite;
 }
-
-/* ---------- browse ---------- */
 
 .browseView {
   width: 100%;
