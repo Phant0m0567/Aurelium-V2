@@ -18,7 +18,7 @@ const emit = defineEmits<{ submit: [] }>();
     <input
       :id="props.id"
       v-model="model"
-      type="search"
+      type="text"
       :placeholder="props.placeholder"
       autocomplete="off"
     />
