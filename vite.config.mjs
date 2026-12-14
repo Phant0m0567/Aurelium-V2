@@ -7,6 +7,12 @@ export default defineConfig({
   root: 'src',
   publicDir: '../public',
   plugins: [VueDevTools(), vue()],
+  server: {
+    host: true,
+    port: 3000,
+    strictPort: true,
+    allowedHosts: true
+  },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url))
