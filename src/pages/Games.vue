@@ -156,9 +156,6 @@ function startLumin(el: HTMLElement) {
     .then(() => themeShadow(el));
 }
 
-// Games are played in our own player window, so Lumin's built-in player is
-// blocked here: a capture-phase listener resolves the clicked card before the
-// SDK sees the event and swallows it.
 function interceptCardClick(el: HTMLElement) {
   el.addEventListener(
     'click',
