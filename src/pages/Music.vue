@@ -4,19 +4,14 @@ import {
   ArrowLeft,
   Clock3,
   Heart,
-  ListPlus,
   Play,
-  Plus,
   Search,
-  Trash2,
   TriangleAlert,
   X,
 } from '@lucide/vue';
 import MusicTrackRow from '@/components/MusicTrackRow.vue';
 import {
-  createPlaylist,
   currentTrack,
-  deletePlaylist,
   isFollowing,
   itunesAlbumTracks,
   itunesArtistAlbums,
@@ -28,7 +23,6 @@ import {
   itunesSearchArtists,
   music,
   playTracks,
-  removeFromPlaylist,
   toggleFollow,
   trackKey,
   type Album,
@@ -38,7 +32,7 @@ import {
 
 /* ------------------------------- tabs -------------------------------- */
 
-type Tab = 'home' | 'discover' | 'liked' | 'history' | 'playlists';
+type Tab = 'home' | 'discover' | 'liked' | 'history';
 type ViewId = 'tab' | 'search' | 'album' | 'artist';
 type Category = 'tracks' | 'albums' | 'artists';
 
@@ -47,7 +41,6 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'discover', label: 'Discover' },
   { id: 'liked', label: 'Liked' },
   { id: 'history', label: 'History' },
-  { id: 'playlists', label: 'Playlists' },
 ];
 
 const tab = ref<Tab>('home');
@@ -324,71 +317,6 @@ function playAll(list: Track[], source: string) {
 const likedTracks = computed(() => music.liked);
 const historyTracks = computed(() => music.history.map((h) => h.track));
 
-/* ----------------------------- playlists ----------------------------- */
-
-const newPlaylistName = ref('');
-const openPlaylistId = ref<string | null>(null);
-
-const openPlaylistTracks = computed(() => {
-  const id = openPlaylistId.value;
-  if (!id) return [];
-  return music.playlists.find((p) => p.id === id)?.tracks ?? [];
-});
-
-const openPlaylistName = computed(() => {
-  const id = openPlaylistId.value;
-  if (!id) return '';
-  return music.playlists.find((p) => p.id === id)?.name ?? '';
-});
-
-const openPlaylistMeta = computed(() => {
-  const id = openPlaylistId.value;
-  if (!id) return '';
-  const playlist = music.playlists.find((p) => p.id === id);
-  if (!playlist) return '';
-  const count = playlist.tracks.length;
-  return `${count} ${count === 1 ? 'track' : 'tracks'} · ${fmtDate(playlist.createdAt)}`;
-});
-
-function onCreatePlaylist() {
-  const name = newPlaylistName.value.trim();
-  if (!name) return;
-  const playlist = createPlaylist(name);
-  newPlaylistName.value = '';
-  openPlaylistId.value = playlist.id;
-}
-
-function removeFromOpen(key: string) {
-  const id = openPlaylistId.value;
-  if (id) removeFromPlaylist(id, key);
-}
-
-function playFromOpen(index: number) {
-  const id = openPlaylistId.value;
-  if (!id) return;
-  const playlist = music.playlists.find((p) => p.id === id);
-  if (playlist) playTracks(playlist.tracks, index, `Playlist: ${playlist.name}`);
-}
-
-function deleteOpenPlaylist() {
-  const id = openPlaylistId.value;
-  if (!id) return;
-  const playlist = music.playlists.find((p) => p.id === id);
-  const name = playlist ? `"${playlist.name}"` : 'this playlist';
-  if (window.confirm(`Delete ${name}?`)) {
-    deletePlaylist(id);
-    openPlaylistId.value = null;
-  }
-}
-
-function fmtDate(ts: number): string {
-  return new Date(ts).toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
-}
-
 onMounted(() => {
   void loadTrending();
   void loadNewMusic();
@@ -577,106 +505,6 @@ onMounted(() => {
         </div>
       </section>
 
-      <!-- Playlists -->
-      <section
-        v-else
-        class="tabPanel"
-        role="tabpanel"
-        aria-labelledby="music-tab-playlists"
-      >
-        <template v-if="!openPlaylistId">
-          <h2 class="sectionTitle">Playlists</h2>
-
-          <form class="playlistForm" @submit.prevent="onCreatePlaylist">
-            <label class="visuallyHidden" for="newPlaylistName">New playlist name</label>
-            <input
-              id="newPlaylistName"
-              v-model="newPlaylistName"
-              type="text"
-              placeholder="New playlist name"
-              autocomplete="off"
-            />
-            <button
-              class="createBtn"
-              type="submit"
-              aria-label="Create playlist"
-              :disabled="!newPlaylistName.trim()"
-            >
-              <Plus aria-hidden="true" />
-            </button>
-          </form>
-
-          <div v-if="music.playlists.length" class="playlistGrid">
-            <button
-              v-for="p in music.playlists"
-              :key="p.id"
-              class="playlistCard"
-              type="button"
-              @click="openPlaylistId = p.id"
-            >
-              <span class="playlistName">{{ p.name }}</span>
-              <span class="playlistMeta">
-                {{ p.tracks.length }} {{ p.tracks.length === 1 ? 'track' : 'tracks' }} ·
-                {{ fmtDate(p.createdAt) }}
-              </span>
-            </button>
-          </div>
-
-          <div v-else class="emptyState">
-            <span class="emptyIcon" aria-hidden="true"><ListPlus /></span>
-            <p>No playlists yet — create one above</p>
-          </div>
-        </template>
-
-        <template v-else>
-          <div class="playlistHeader">
-            <button
-              class="backBtn"
-              type="button"
-              aria-label="Back to playlists"
-              title="Back"
-              @click="openPlaylistId = null"
-            >
-              <ArrowLeft aria-hidden="true" />
-            </button>
-            <div class="playlistHeading">
-              <h2 class="sectionTitle">{{ openPlaylistName }}</h2>
-              <span class="playlistMeta">{{ openPlaylistMeta }}</span>
-            </div>
-            <button
-              class="dangerBtn"
-              type="button"
-              aria-label="Delete playlist"
-              title="Delete playlist"
-              @click="deleteOpenPlaylist"
-            >
-              <Trash2 aria-hidden="true" />
-            </button>
-          </div>
-
-          <div v-if="openPlaylistTracks.length" class="trackGrid">
-            <div v-for="(t, i) in openPlaylistTracks" :key="trackKey(t)" class="playlistRow">
-              <MusicTrackRow
-                class="playlistRowTrack"
-                :track="t"
-                :active="trackKey(t) === currentKey"
-                @play="playFromOpen(i)"
-              />
-              <button
-                class="removeBtn"
-                type="button"
-                :aria-label="`Remove ${t.title} from playlist`"
-                title="Remove from playlist"
-                @click="removeFromOpen(trackKey(t))"
-              >
-                <Trash2 aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-
-          <p v-else class="emptyLine">This playlist is empty — add tracks with the + button on any song.</p>
-        </template>
-      </section>
     </template>
 
     <!-- ===================== SEARCH RESULTS VIEW ===================== -->
@@ -1676,231 +1504,6 @@ onMounted(() => {
   }
 }
 
-/* ----------------------------- playlists ---------------------------- */
-
-.playlistForm {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 18px;
-}
-
-.playlistForm input {
-  flex: 1;
-  min-width: 0;
-  height: 48px;
-  box-sizing: border-box;
-  padding: 0 16px;
-  border: 1px solid var(--sg-border);
-  border-radius: 999px;
-  background: var(--sg-surface);
-  color: var(--sg-text);
-  font-family: inherit;
-  font-size: 14px;
-  transition: border-color 0.15s ease-out;
-}
-
-.playlistForm input:focus {
-  outline: none;
-  border-color: var(--sg-accent);
-}
-
-.playlistForm input::placeholder {
-  color: var(--sg-text-muted);
-}
-
-.createBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 48px;
-  height: 48px;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: var(--sg-accent);
-  color: var(--sg-page-bg);
-  cursor: pointer;
-  transition: opacity 0.15s ease-out;
-}
-
-.createBtn:hover:not(:disabled) {
-  opacity: 0.85;
-}
-
-.createBtn:focus-visible {
-  outline: 2px solid var(--sg-accent);
-  outline-offset: 2px;
-}
-
-.createBtn:disabled {
-  cursor: default;
-  opacity: 0.45;
-}
-
-.createBtn :deep(svg) {
-  width: 18px;
-  height: 18px;
-}
-
-.playlistGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
-  gap: 12px;
-}
-
-.playlistCard {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  box-sizing: border-box;
-  min-height: 76px;
-  padding: 14px 16px;
-  border: 1px solid var(--sg-border);
-  border-radius: 12px;
-  background: var(--sg-surface);
-  color: var(--sg-text);
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 0.15s ease-out, border-color 0.15s ease-out;
-}
-
-.playlistCard:hover {
-  background: var(--sg-surface-hover);
-  border-color: color-mix(in srgb, var(--sg-accent) 40%, var(--sg-border));
-}
-
-.playlistCard:focus-visible {
-  outline: 2px solid var(--sg-accent);
-  outline-offset: 2px;
-}
-
-.playlistName {
-  max-width: 100%;
-  overflow: hidden;
-  font-size: 15px;
-  font-weight: 700;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.playlistMeta {
-  color: var(--sg-text-muted);
-  font-size: 12px;
-}
-
-.playlistHeader {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 4px 0 14px;
-}
-
-.playlistHeading {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.playlistHeader .sectionTitle {
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.backBtn,
-.dangerBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border: 1px solid var(--sg-border);
-  border-radius: 10px;
-  background: var(--sg-surface);
-  color: var(--sg-text-muted);
-  cursor: pointer;
-  transition: background-color 0.15s ease-out, color 0.15s ease-out;
-}
-
-.backBtn:hover,
-.dangerBtn:hover {
-  background: var(--sg-surface-hover);
-  color: var(--sg-text);
-}
-
-.backBtn:focus-visible,
-.dangerBtn:focus-visible {
-  outline: 2px solid var(--sg-accent);
-  outline-offset: 2px;
-}
-
-.backBtn :deep(svg),
-.dangerBtn :deep(svg) {
-  width: 18px;
-  height: 18px;
-}
-
-.playlistRow {
-  display: flex;
-  align-items: stretch;
-  gap: 4px;
-  min-width: 0;
-}
-
-.playlistRowTrack {
-  flex: 1;
-  min-width: 0;
-}
-
-.removeBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 44px;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--sg-text-muted);
-  cursor: pointer;
-  opacity: 0;
-  transition: background-color 0.15s ease-out, color 0.15s ease-out, opacity 0.15s ease-out;
-}
-
-.playlistRow:hover .removeBtn,
-.playlistRow:focus-within .removeBtn {
-  opacity: 1;
-}
-
-.removeBtn:hover {
-  background: var(--sg-surface-hover);
-  color: var(--sg-text);
-}
-
-.removeBtn:focus-visible {
-  opacity: 1;
-  outline: 2px solid var(--sg-accent);
-  outline-offset: -2px;
-}
-
-.removeBtn :deep(svg) {
-  width: 16px;
-  height: 16px;
-}
-
-@media (hover: none) {
-  .removeBtn {
-    opacity: 1;
-  }
-}
 
 /* ------------------------------ motion ------------------------------ */
 
@@ -1939,11 +1542,6 @@ onMounted(() => {
   .tab,
   .categoryTab,
   .retryBtn,
-  .createBtn,
-  .playlistCard,
-  .backBtn,
-  .dangerBtn,
-  .removeBtn,
   .clearBtn,
   .searchForm,
   .playAllBtn,
@@ -1970,8 +1568,5 @@ onMounted(() => {
     padding: 22px 0 20px;
   }
 
-  .playlistHeader {
-    gap: 8px;
-  }
 }
 </style>

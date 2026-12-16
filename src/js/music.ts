@@ -38,13 +38,6 @@ export type HistoryEntry = {
   at: number
 }
 
-export type Playlist = {
-  id: string
-  name: string
-  createdAt: number
-  tracks: Track[]
-}
-
 export type RepeatMode = 'off' | 'all' | 'one'
 
 export type PlayerPos = {
@@ -58,7 +51,6 @@ const LS = {
   volume: 'aurelium:music:volume',
   liked: 'aurelium:music:liked',
   history: 'aurelium:music:history',
-  playlists: 'aurelium:music:playlists',
   playerPos: 'aurelium:music:player-pos',
   instance: 'aurelium:music:piped-instance',
   pipedFail: 'aurelium:music:piped-fail',
@@ -111,7 +103,6 @@ export const music = reactive({
   repeat: 'off' as RepeatMode,
   liked: loadArray<Track>(LS.liked),
   history: loadArray<HistoryEntry>(LS.history),
-  playlists: loadArray<Playlist>(LS.playlists),
   follows: loadArray<string>(LS.follows),
   playerOpen: false,
   playerCollapsed: false,
@@ -746,44 +737,6 @@ export function toggleFollow(artistId: string): boolean {
   music.follows.unshift(artistId)
   saveJson(LS.follows, music.follows)
   return true
-}
-
-/* ----------------------------- playlists ---------------------------- */
-
-function uid(): string {
-  try {
-    if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID()
-  } catch {}
-  return `pl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-}
-
-export function createPlaylist(name: string): Playlist {
-  const playlist: Playlist = { id: uid(), name: name.trim(), createdAt: Date.now(), tracks: [] }
-  music.playlists.unshift(playlist)
-  saveJson(LS.playlists, music.playlists)
-  return playlist
-}
-
-export function addToPlaylist(playlistId: string, track: Track): boolean {
-  const playlist = music.playlists.find((p) => p.id === playlistId)
-  if (!playlist) return false
-  const key = trackKey(track)
-  if (playlist.tracks.some((t) => trackKey(t) === key)) return false
-  playlist.tracks.push({ ...track })
-  saveJson(LS.playlists, music.playlists)
-  return true
-}
-
-export function removeFromPlaylist(playlistId: string, key: string): void {
-  const playlist = music.playlists.find((p) => p.id === playlistId)
-  if (!playlist) return
-  playlist.tracks = playlist.tracks.filter((t) => trackKey(t) !== key)
-  saveJson(LS.playlists, music.playlists)
-}
-
-export function deletePlaylist(playlistId: string): void {
-  music.playlists = music.playlists.filter((p) => p.id !== playlistId)
-  saveJson(LS.playlists, music.playlists)
 }
 
 /* --------------------------- player panel --------------------------- */
