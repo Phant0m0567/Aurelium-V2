@@ -16,7 +16,6 @@ import {
   fmtDuration,
   music,
   next,
-  playIndex,
   playerPos,
   prev,
   savePlayerPos,
@@ -52,10 +51,6 @@ const seekFill = computed(() => {
 function onSeek(e: Event) {
   const value = Number((e.target as HTMLInputElement).value);
   if (Number.isFinite(value)) seek(value);
-}
-
-function retry() {
-  if (music.index >= 0) playIndex(music.index);
 }
 
 /* ----------------------------- dragging ----------------------------- */
@@ -240,14 +235,6 @@ watch(
               <div class="nowMeta" :class="{ error: music.error }">
                 {{ metaLine }}
               </div>
-              <button
-                v-if="music.error"
-                class="retryLink"
-                type="button"
-                @click="retry"
-              >
-                Retry
-              </button>
             </div>
           </div>
 
@@ -542,26 +529,6 @@ watch(
 .nowMeta.error {
   color: var(--sg-accent);
   opacity: 1;
-}
-
-.retryLink {
-  align-self: flex-start;
-  margin-top: 2px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--sg-accent);
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.retryLink:focus-visible {
-  outline: 2px solid var(--sg-accent);
-  outline-offset: 2px;
 }
 
 .progressRow {

@@ -528,7 +528,7 @@ function failCurrent(token: number): void {
   if (token !== playToken) return
   music.loading = false
   music.playing = false
-  music.error = "Couldn't play this track."
+  music.error = "Failed to play music"
 }
 
 async function loadCurrent(): Promise<void> {
@@ -572,7 +572,7 @@ async function onAudioError(): Promise<void> {
   const track = currentTrack()
   if (!track) return
   music.playing = false
-  music.error = "Couldn't play this track."
+  music.error = "Failed to play music"
 }
 
 export function playTracks(tracks: Track[], index = 0, source = ''): void {
