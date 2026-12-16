@@ -88,7 +88,7 @@ onBeforeUnmount(() => {
       <span v-else class="cover placeholder" aria-hidden="true">
         <Music2 />
       </span>
-      <span class="info">
+      <span class="body">
         <span class="titleLine">
           <span class="title">{{ props.track.title }}</span>
           <span v-if="props.track.explicit" class="explicit" title="Explicit">E</span>
@@ -100,7 +100,7 @@ onBeforeUnmount(() => {
 
     <div class="actions">
       <button
-        class="iconBtn"
+        class="iconBtn likeBtn"
         :class="{ liked: liked }"
         type="button"
         :aria-label="liked ? `Unlike ${props.track.title}` : `Like ${props.track.title}`"
@@ -170,52 +170,55 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 2px;
   min-width: 0;
-  min-height: 56px;
+  min-height: 84px;
   box-sizing: border-box;
-  padding: 6px;
-  border: 1px solid transparent;
-  border-radius: 10px;
+  padding: 0;
+  border-radius: 12px;
   background: transparent;
-  transition: background-color 0.15s ease-out, border-color 0.15s ease-out;
-}
-
-.trackRow:hover {
-  background: var(--sg-surface);
-}
-
-.trackRow.active {
-  background: color-mix(in srgb, var(--sg-accent) 12%, transparent);
-  border-color: color-mix(in srgb, var(--sg-accent) 40%, transparent);
+  transition: background-color 0.15s ease-out;
 }
 
 .rowMain {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 10px;
+  gap: 16px;
   min-width: 0;
-  min-height: 44px;
-  padding: 0;
-  border: 0;
+  min-height: 84px;
+  box-sizing: border-box;
+  padding: 16px;
+  border: 1px solid transparent;
+  border-radius: 12px;
   background: transparent;
   color: var(--sg-text);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color 0.15s ease-out, border-color 0.15s ease-out;
+}
+
+.rowMain:hover {
+  background: var(--sg-surface-hover);
+  border-color: var(--sg-border);
+}
+
+.trackRow.active .rowMain,
+.trackRow.active .rowMain:hover {
+  background: color-mix(in srgb, var(--sg-accent) 14%, transparent);
+  border-color: var(--sg-accent);
 }
 
 .rowMain:focus-visible {
-  outline: 2px solid var(--sg-accent-light);
+  outline: 2px solid var(--sg-accent);
   outline-offset: -2px;
-  border-radius: 8px;
 }
 
 .cover {
   display: block;
-  width: 44px;
-  height: 44px;
+  width: 52px;
+  height: 52px;
   flex: 0 0 auto;
-  border-radius: 8px;
+  border-radius: 12px;
   background: var(--sg-surface-raised);
   object-fit: cover;
 }
@@ -228,11 +231,11 @@ onBeforeUnmount(() => {
 }
 
 .cover.placeholder :deep(svg) {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
 }
 
-.info {
+.body {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -250,7 +253,7 @@ onBeforeUnmount(() => {
 .title {
   overflow: hidden;
   color: var(--sg-text);
-  font-size: 13px;
+  font-size: 14.5px;
   font-weight: 600;
   line-height: 1.3;
   text-overflow: ellipsis;
@@ -272,6 +275,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
   color: var(--sg-text-muted);
   font-size: 12px;
+  font-weight: 400;
   line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -314,11 +318,11 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: 36px;
+  height: 36px;
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 999px;
   background: transparent;
   color: var(--sg-text-muted);
   cursor: pointer;
@@ -331,20 +335,20 @@ onBeforeUnmount(() => {
 }
 
 .iconBtn:focus-visible {
-  outline: 2px solid var(--sg-accent-light);
+  outline: 2px solid var(--sg-accent);
   outline-offset: -2px;
 }
 
 .iconBtn :deep(svg) {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
 }
 
-.iconBtn.liked {
-  color: var(--sg-accent-light);
+.likeBtn.liked {
+  color: var(--sg-accent);
 }
 
-.iconBtn.liked :deep(svg) {
+.likeBtn.liked :deep(svg) {
   fill: currentColor;
 }
 
@@ -442,7 +446,7 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
   width: 14px;
   height: 14px;
-  color: var(--sg-accent-light);
+  color: var(--sg-accent);
 }
 
 .popoverHint {
@@ -503,7 +507,7 @@ onBeforeUnmount(() => {
 }
 
 .newBtn:focus-visible {
-  outline: 2px solid var(--sg-accent-light);
+  outline: 2px solid var(--sg-accent);
   outline-offset: 2px;
 }
 
@@ -533,7 +537,8 @@ onBeforeUnmount(() => {
   .trackRow,
   .actions,
   .iconBtn,
-  .playlistItem {
+  .playlistItem,
+  .rowMain {
     transition: none;
   }
 

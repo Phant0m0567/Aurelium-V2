@@ -10,11 +10,27 @@ export type Track = {
   artwork: string
   /** length in seconds */
   duration?: number
-  /** 30 second iTunes preview (m4a) */
+  /** 30 second iTunes preview (m4a) — unused for playback, kept as metadata only */
   previewUrl?: string
   /** cached YouTube video id used for full length playback */
   videoId?: string
   explicit?: boolean
+}
+
+export type Album = {
+  id: string
+  name: string
+  artist: string
+  artwork: string
+  trackCount?: number
+  year?: string
+  explicit?: boolean
+}
+
+export type Artist = {
+  id: string
+  name: string
+  genre?: string
 }
 
 export type HistoryEntry = {
@@ -46,6 +62,7 @@ const LS = {
   playerPos: 'aurelium:music:player-pos',
   instance: 'aurelium:music:piped-instance',
   pipedFail: 'aurelium:music:piped-fail',
+  follows: 'aurelium:music:follows',
 } as const
 
 const HISTORY_CAP = 100
@@ -92,10 +109,10 @@ export const music = reactive({
   muted: false,
   shuffle: false,
   repeat: 'off' as RepeatMode,
-  isPreview: false,
   liked: loadArray<Track>(LS.liked),
   history: loadArray<HistoryEntry>(LS.history),
   playlists: loadArray<Playlist>(LS.playlists),
+  follows: loadArray<string>(LS.follows),
   playerOpen: false,
   playerCollapsed: false,
 })
@@ -302,15 +319,28 @@ type ItunesResult = {
   trackId?: number
   trackName?: string
   artistName?: string
+  collectionId?: number
   collectionName?: string
   artworkUrl100?: string
   trackTimeMillis?: number
   previewUrl?: string
   trackExplicitness?: string
+  contentAdvisoryRating?: string
+  releaseDate?: string
+  trackCount?: number
+  primaryGenreName?: string
+  artistId?: number
+  wrapperType?: string
 }
 
-function upscaleArtwork(url: string): string {
+export function upscaleArtwork(url: string): string {
   return url.replace(/\/\d+x\d+bb\.(?:jpg|png)/, '/320x320bb.jpg')
+}
+
+export function yearFromDate(value?: string): string | undefined {
+  if (!value) return undefined
+  const m = /^(\d{4})/.exec(value)
+  return m ? (m[1] ?? undefined) : undefined
 }
 
 function itunesTrack(result: ItunesResult): Track | null {
@@ -326,6 +356,28 @@ function itunesTrack(result: ItunesResult): Track | null {
       : undefined,
     previewUrl: result.previewUrl || undefined,
     explicit: result.trackExplicitness === 'explicit',
+  }
+}
+
+function itunesAlbum(result: ItunesResult): Album | null {
+  if (!result.collectionId || !result.collectionName) return null
+  return {
+    id: `itunes-album:${result.collectionId}`,
+    name: result.collectionName,
+    artist: result.artistName ?? '',
+    artwork: upscaleArtwork(result.artworkUrl100 ?? ''),
+    trackCount: Number.isFinite(result.trackCount) ? result.trackCount : undefined,
+    year: yearFromDate(result.releaseDate),
+    explicit: result.contentAdvisoryRating === 'explicit',
+  }
+}
+
+function itunesArtist(result: ItunesResult): Artist | null {
+  if (!result.artistId || !result.artistName) return null
+  return {
+    id: `itunes-artist:${result.artistId}`,
+    name: result.artistName,
+    genre: result.primaryGenreName || undefined,
   }
 }
 
@@ -345,12 +397,67 @@ export async function itunesSearch(query: string): Promise<Track[]> {
     .filter((t): t is Track => t !== null)
 }
 
-export async function itunesLookup(id: string): Promise<Track | null> {
-  if (!/^\d+$/.test(id)) return null
-  const url = `https://itunes.apple.com/lookup?id=${id}&entity=song`
+export async function itunesSearchAlbums(term: string, limit = 24): Promise<Album[]> {
+  const q = term.trim()
+  if (!q) return []
+  const url = `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=album&limit=${limit}`
   const data = await itunesFetch<{ results?: ItunesResult[] }>(url)
-  const first = data.results?.[0]
-  return first ? itunesTrack(first) : null
+  return (data.results ?? [])
+    .map(itunesAlbum)
+    .filter((a): a is Album => a !== null)
+}
+
+export async function itunesSearchArtists(term: string, limit = 12): Promise<Artist[]> {
+  const q = term.trim()
+  if (!q) return []
+  const url = `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=musicArtist&limit=${limit}`
+  const data = await itunesFetch<{ results?: ItunesResult[] }>(url)
+  return (data.results ?? [])
+    .map(itunesArtist)
+    .filter((a): a is Artist => a !== null)
+}
+
+/** Extract the bare numeric id from an `itunes-album:` / `itunes-artist:` key. */
+function itunesEntityId(id: string): string | null {
+  const m = /^itunes-(?:album|artist):(.+)$/.exec(id)
+  return m ? (m[1] ?? null) : null
+}
+
+export async function itunesAlbumTracks(collectionId: string): Promise<Track[]> {
+  const raw = itunesEntityId(collectionId) ?? collectionId
+  if (!/^\d+$/.test(raw)) return []
+  const url = `https://itunes.apple.com/lookup?id=${raw}&entity=song`
+  const data = await itunesFetch<{ results?: ItunesResult[] }>(url)
+  const rows = data.results ?? []
+  // results[0] is the album wrapper (collection) — skip it.
+  return rows
+    .slice(1)
+    .map(itunesTrack)
+    .filter((t): t is Track => t !== null)
+}
+
+export async function itunesArtistTracks(artistId: string, limit = 25): Promise<Track[]> {
+  const raw = itunesEntityId(artistId) ?? artistId
+  if (!/^\d+$/.test(raw)) return []
+  const url = `https://itunes.apple.com/lookup?id=${raw}&entity=song&limit=${limit}`
+  const data = await itunesFetch<{ results?: ItunesResult[] }>(url)
+  const rows = data.results ?? []
+  return rows
+    .slice(1)
+    .map(itunesTrack)
+    .filter((t): t is Track => t !== null)
+}
+
+export async function itunesArtistAlbums(artistId: string, limit = 24): Promise<Album[]> {
+  const raw = itunesEntityId(artistId) ?? artistId
+  if (!/^\d+$/.test(raw)) return []
+  const url = `https://itunes.apple.com/lookup?id=${raw}&entity=album&limit=${limit}`
+  const data = await itunesFetch<{ results?: ItunesResult[] }>(url)
+  const rows = data.results ?? []
+  return rows
+    .slice(1)
+    .map(itunesAlbum)
+    .filter((a): a is Album => a !== null)
 }
 
 type ChartEntry = {
@@ -383,43 +490,47 @@ export async function itunesChart(): Promise<Track[]> {
   return tracks
 }
 
-async function lookupPreviewUrl(track: Track): Promise<string | null> {
-  try {
-    const full = await itunesLookup(track.id)
-    if (full?.previewUrl) {
-      if (!track.duration && full.duration) track.duration = full.duration
-      if (!track.album && full.album) track.album = full.album
-      return full.previewUrl
-    }
-  } catch {}
-  return null
+export async function itunesNewMusic(limit = 50): Promise<Track[]> {
+  // The dedicated "hottracks" / "newreleases" RSS feeds return HTTP 400.
+  // topsongs is the only working public RSS feed (CORS `*` verified).
+  const capped = Math.min(Math.max(Math.floor(limit), 1), 100)
+  const url = `https://itunes.apple.com/us/rss/topsongs/limit=${capped}/explicit=true/json`
+  const data = await itunesFetch<{ feed?: { entry?: ChartEntry[] } }>(url)
+  const entries = data.feed?.entry ?? []
+  const tracks: Track[] = []
+  for (const entry of entries) {
+    const title = entry['im:name']?.label
+    const id = entry.id?.attributes?.['im:id']
+    if (!title || !id) continue
+    const images = entry['im:image'] ?? []
+    const artwork = upscaleArtwork(images[2]?.label ?? images[images.length - 1]?.label ?? '')
+    tracks.push({
+      id,
+      title,
+      artist: entry['im:artist']?.label ?? '',
+      album: entry['im:collection']?.['im:name']?.label || undefined,
+      artwork,
+    })
+  }
+  return tracks
 }
 
 /* -------------------------- playback engine ------------------------- */
 
-async function resolveAudio(track: Track): Promise<{ url: string; preview: boolean } | null> {
-  if (pipedAvailable()) {
-    try {
-      let videoId = track.videoId ?? videoIdCache.get(trackKey(track)) ?? null
-      if (!videoId) {
-        videoId = await pipedMusicSearch(track)
-        if (videoId) {
-          videoIdCache.set(trackKey(track), videoId)
-          track.videoId = videoId
-        }
-      }
-      if (videoId) {
-        const url = await pipedStreamUrl(videoId)
-        if (url) return { url, preview: false }
-      }
-    } catch {
-      // fall through to the iTunes preview fallbacks below
+async function resolveAudio(track: Track): Promise<string> {
+  if (!pipedAvailable()) throw new Error('No stream available')
+  let videoId = track.videoId ?? videoIdCache.get(trackKey(track)) ?? null
+  if (!videoId) {
+    videoId = await pipedMusicSearch(track)
+    if (videoId) {
+      videoIdCache.set(trackKey(track), videoId)
+      track.videoId = videoId
     }
   }
-  if (track.previewUrl) return { url: track.previewUrl, preview: true }
-  const preview = await lookupPreviewUrl(track)
-  if (preview) return { url: preview, preview: true }
-  return null
+  if (!videoId) throw new Error('No stream available')
+  const url = await pipedStreamUrl(videoId)
+  if (!url) throw new Error('No stream available')
+  return url
 }
 
 function failCurrent(token: number): void {
@@ -437,50 +548,28 @@ async function loadCurrent(): Promise<void> {
   el.pause()
   music.loading = true
   music.error = ''
-  music.isPreview = false
   music.currentTime = 0
   music.duration = track.duration ?? 0
   pushHistory(track)
   updateMediaSession(track)
 
-  const source = await resolveAudio(track)
-  if (token !== playToken) return
-
-  if (!source) {
-    music.loading = false
-    music.playing = false
-    music.error = "Couldn't play this track."
+  let url: string
+  try {
+    url = await resolveAudio(track)
+  } catch {
+    if (token !== playToken) return
+    failCurrent(token)
     return
   }
+  if (token !== playToken) return
 
-  music.isPreview = source.preview
-  el.src = source.url
+  el.src = url
   el.currentTime = 0
 
   try {
     await el.play()
   } catch {
     if (token !== playToken) return
-    // Full length piped streams are often blocked at the media level —
-    // retry once with the 30 second iTunes preview.
-    if (!source.preview) {
-      const previewUrl = track.previewUrl ?? (await lookupPreviewUrl(track))
-      if (token !== playToken) return
-      if (previewUrl) {
-        track.previewUrl = previewUrl
-        music.isPreview = true
-        el.src = previewUrl
-        el.currentTime = 0
-        try {
-          await el.play()
-          if (token === playToken) music.loading = false
-          return
-        } catch {
-          failCurrent(token)
-          return
-        }
-      }
-    }
     failCurrent(token)
     return
   }
@@ -491,40 +580,8 @@ async function onAudioError(): Promise<void> {
   if (music.loading) return
   const track = currentTrack()
   if (!track) return
-  if (music.isPreview) {
-    music.playing = false
-    music.error = "Couldn't play this track."
-    return
-  }
-  // The full length stream died mid-playback (piped proxies are often
-  // rate limited) — switch to the 30 second preview instead.
-  const token = ++playToken
-  music.loading = true
-  music.error = ''
-  let url: string | null = track.previewUrl ?? null
-  if (!url) url = await lookupPreviewUrl(track)
-  if (token !== playToken) return
-  const el = getAudio()
-  if (!url) {
-    music.loading = false
-    music.playing = false
-    music.error = "Couldn't play this track."
-    return
-  }
-  track.previewUrl = url
-  music.isPreview = true
-  el.src = url
-  el.currentTime = 0
-  music.currentTime = 0
-  try {
-    await el.play()
-  } catch {
-    if (token === playToken) {
-      music.playing = false
-      music.error = "Couldn't play this track."
-    }
-  }
-  if (token === playToken) music.loading = false
+  music.playing = false
+  music.error = "Couldn't play this track."
 }
 
 export function playTracks(tracks: Track[], index = 0, source = ''): void {
@@ -673,6 +730,24 @@ export function toggleLike(track: Track): boolean {
   return true
 }
 
+/* ------------------------------ follows ----------------------------- */
+
+export function isFollowing(artistId: string): boolean {
+  return music.follows.includes(artistId)
+}
+
+export function toggleFollow(artistId: string): boolean {
+  const idx = music.follows.indexOf(artistId)
+  if (idx >= 0) {
+    music.follows.splice(idx, 1)
+    saveJson(LS.follows, music.follows)
+    return false
+  }
+  music.follows.unshift(artistId)
+  saveJson(LS.follows, music.follows)
+  return true
+}
+
 /* ----------------------------- playlists ---------------------------- */
 
 function uid(): string {
@@ -729,7 +804,6 @@ export function closePlayer(): void {
   music.error = ''
   music.currentTime = 0
   music.duration = 0
-  music.isPreview = false
   music.playerOpen = false
   music.playerCollapsed = false
   clearMediaSession()

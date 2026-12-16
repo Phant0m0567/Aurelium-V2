@@ -1,52 +1,36 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import {
-  Heart,
+  Loader2,
   Minus,
   Music2,
   Pause,
   Play,
-  Repeat,
-  Repeat1,
-  Shuffle,
   SkipBack,
   SkipForward,
-  Volume2,
-  VolumeX,
   X,
 } from '@lucide/vue';
 import {
   closePlayer,
   currentTrack,
-  cycleRepeat,
   fmtDuration,
-  isLiked,
   music,
   next,
+  playIndex,
   playerPos,
   prev,
   savePlayerPos,
   seek,
-  setVolume,
   toggleCollapse,
-  toggleLike,
-  toggleMute,
   togglePlay,
-  toggleShuffle,
 } from '@/js/music';
 
 const track = computed(() => currentTrack());
-const liked = computed(() => (track.value ? isLiked(track.value) : false));
-const likeLabel = computed(() =>
-  track.value
-    ? liked.value
-      ? `Unlike ${track.value.title}`
-      : `Like ${track.value.title}`
-    : 'Like track',
-);
+
 const metaLine = computed(() => {
   const t = track.value;
   if (!t) return 'Pick a track to start listening';
+  if (music.error) return music.error;
   const parts: string[] = [];
   if (t.artist) parts.push(t.artist);
   if (t.album) parts.push(t.album);
@@ -64,21 +48,14 @@ const seekFill = computed(() => {
   const pct = Math.min(100, Math.max(0, (music.currentTime / seekMax.value) * 100));
   return `${pct.toFixed(1)}%`;
 });
-const volumeValue = computed(() => (music.muted ? 0 : music.volume));
-const volumeFill = computed(() => `${(volumeValue.value * 100).toFixed(0)}%`);
 
 function onSeek(e: Event) {
   const value = Number((e.target as HTMLInputElement).value);
   if (Number.isFinite(value)) seek(value);
 }
 
-function onVolume(e: Event) {
-  const value = Number((e.target as HTMLInputElement).value);
-  if (Number.isFinite(value)) setVolume(value);
-}
-
-function onLike() {
-  if (track.value) toggleLike(track.value);
+function retry() {
+  if (music.index >= 0) playIndex(music.index);
 }
 
 /* ----------------------------- dragging ----------------------------- */
@@ -117,8 +94,9 @@ async function initPosition() {
     pos.left = clamp(saved.left, 8, window.innerWidth - w - 8);
     pos.top = clamp(saved.top, 8, window.innerHeight - h - 8);
   } else {
-    pos.left = clamp(window.innerWidth - w - 16, 8, window.innerWidth - w - 8);
-    pos.top = clamp(window.innerHeight - h - 16, 8, window.innerHeight - h - 8);
+    // Default anchor: bottom-right (matches velara).
+    pos.left = clamp(window.innerWidth - w - 18, 8, window.innerWidth - w - 8);
+    pos.top = clamp(window.innerHeight - h - 18, 8, window.innerHeight - h - 8);
   }
 }
 
@@ -214,8 +192,10 @@ watch(
           @pointerup="onHeaderPointerUp"
           @pointercancel="onHeaderPointerUp"
         >
-          <Music2 class="headerIcon" aria-hidden="true" />
-          <span class="headerLabel">Music</span>
+          <span class="headerHandle">
+            <Music2 class="headerIcon" aria-hidden="true" />
+            <span class="headerLabel">Music</span>
+          </span>
           <span class="headerActions">
             <button
               class="headerBtn"
@@ -240,25 +220,35 @@ watch(
 
         <div class="playerBody">
           <div class="nowRow">
-            <img v-if="track?.artwork" class="cover" :src="track.artwork" alt="" draggable="false" />
-            <span v-else class="cover placeholder" aria-hidden="true">
-              <Music2 />
+            <span class="coverWrap">
+              <img
+                v-if="track?.artwork"
+                class="cover"
+                :src="track.artwork"
+                alt=""
+                draggable="false"
+              />
+              <span v-else class="cover placeholder" aria-hidden="true">
+                <Music2 />
+              </span>
+              <span v-if="music.loading" class="coverSpinner" aria-hidden="true">
+                <Loader2 />
+              </span>
             </span>
             <div class="nowInfo">
               <div class="nowTitle">{{ track ? track.title : 'Nothing playing' }}</div>
-              <div class="nowMeta">{{ metaLine }}</div>
+              <div class="nowMeta" :class="{ error: music.error }">
+                {{ metaLine }}
+              </div>
+              <button
+                v-if="music.error"
+                class="retryLink"
+                type="button"
+                @click="retry"
+              >
+                Retry
+              </button>
             </div>
-            <span v-if="music.isPreview" class="previewChip">30s preview</span>
-            <button
-              class="actionBtn"
-              :class="{ liked: liked }"
-              type="button"
-              :aria-label="likeLabel"
-              :disabled="!track"
-              @click="onLike"
-            >
-              <Heart aria-hidden="true" />
-            </button>
           </div>
 
           <div class="progressRow">
@@ -275,22 +265,17 @@ watch(
               aria-label="Seek"
               @input="onSeek"
             />
-            <span class="time">{{ fmtDuration(music.duration) || '-:--' }}</span>
+            <span class="time">{{ fmtDuration(music.duration) || '0:00' }}</span>
           </div>
 
           <div class="controlsRow">
             <button
               class="ctrlBtn"
-              :class="{ on: music.shuffle }"
               type="button"
-              aria-label="Shuffle"
-              :aria-pressed="music.shuffle"
-              title="Shuffle"
-              @click="toggleShuffle"
+              aria-label="Previous track"
+              title="Previous"
+              @click="prev"
             >
-              <Shuffle aria-hidden="true" />
-            </button>
-            <button class="ctrlBtn" type="button" aria-label="Previous track" title="Previous" @click="prev">
               <SkipBack aria-hidden="true" />
             </button>
             <button
@@ -303,49 +288,16 @@ watch(
               <Pause v-if="music.playing" aria-hidden="true" />
               <Play v-else aria-hidden="true" />
             </button>
-            <button class="ctrlBtn" type="button" aria-label="Next track" title="Next" @click="next()">
+            <button
+              class="ctrlBtn"
+              type="button"
+              aria-label="Next track"
+              title="Next"
+              @click="next()"
+            >
               <SkipForward aria-hidden="true" />
             </button>
-            <button
-              class="ctrlBtn"
-              :class="{ on: music.repeat !== 'off' }"
-              type="button"
-              :aria-label="`Repeat: ${music.repeat}`"
-              :aria-pressed="music.repeat !== 'off'"
-              title="Repeat"
-              @click="cycleRepeat"
-            >
-              <Repeat1 v-if="music.repeat === 'one'" aria-hidden="true" />
-              <Repeat v-else aria-hidden="true" />
-            </button>
           </div>
-
-          <div class="volumeRow">
-            <button
-              class="ctrlBtn"
-              type="button"
-              :aria-label="music.muted ? 'Unmute' : 'Mute'"
-              :title="music.muted ? 'Unmute' : 'Mute'"
-              @click="toggleMute"
-            >
-              <VolumeX v-if="music.muted || music.volume === 0" aria-hidden="true" />
-              <Volume2 v-else aria-hidden="true" />
-            </button>
-            <input
-              class="range volume"
-              :style="{ '--fill': volumeFill }"
-              type="range"
-              min="0"
-              max="1"
-              step="0.01"
-              :value="volumeValue"
-              aria-label="Volume"
-              @input="onVolume"
-            />
-          </div>
-
-          <p v-if="music.error" class="playerError" role="alert">{{ music.error }}</p>
-          <p v-else-if="music.loading" class="playerStatus" role="status">Loading…</p>
         </div>
       </template>
     </div>
@@ -355,27 +307,44 @@ watch(
 <style scoped>
 .musicPlayer {
   position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: 60;
-  width: min(340px, calc(100vw - 16px));
+  right: 18px;
+  bottom: 18px;
+  z-index: 1200;
+  width: 360px;
   box-sizing: border-box;
-  overflow: hidden;
-  border: 1px solid var(--sg-border);
-  border-radius: 14px;
-  background: var(--sg-surface);
-  box-shadow: 0 18px 40px var(--sg-shadow-strong);
+  overflow: visible;
+  border: 1px solid color-mix(in srgb, white 12%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--sg-page-bg) 90%, transparent);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 18px 48px var(--sg-shadow-strong);
+  padding: 12px;
   animation: playerIn 180ms ease-out;
+}
+
+@media (max-width: 480px) {
+  .musicPlayer {
+    width: min(360px, calc(100vw - 32px));
+    right: 16px;
+    bottom: 16px;
+  }
 }
 
 .musicPlayer.collapsed {
   width: 48px;
   height: 48px;
+  padding: 0;
+  border: 0;
   border-radius: 999px;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
 }
 
 .musicPlayer.dragging {
-  box-shadow: 0 24px 48px var(--sg-shadow-strong);
+  box-shadow: 0 24px 56px var(--sg-shadow-strong);
   user-select: none;
 }
 
@@ -387,58 +356,63 @@ watch(
   height: 100%;
   padding: 0;
   border: 0;
-  background: transparent;
-  color: var(--sg-text);
+  border-radius: 999px;
+  background: var(--sg-accent);
+  color: var(--sg-page-bg);
   cursor: pointer;
-  transition: color 0.15s ease-out, transform 0.15s ease-out;
+  transition: transform 0.15s ease-out, opacity 0.15s ease-out;
 }
 
 .bubble:hover {
-  color: var(--sg-accent-light);
-  transform: scale(1.05);
+  transform: scale(1.06);
+  opacity: 0.92;
 }
 
 .bubble:focus-visible {
-  outline: 2px solid var(--sg-accent-light);
+  outline: 2px solid var(--sg-accent);
   outline-offset: 2px;
 }
 
 .bubble :deep(svg) {
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
 }
 
 .playerHeader {
   display: flex;
   align-items: center;
-  gap: 8px;
-  box-sizing: border-box;
-  padding: 6px 6px 6px 12px;
-  border-bottom: 1px solid var(--sg-border);
-  background: var(--sg-surface-raised);
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
   cursor: grab;
   touch-action: none;
+  user-select: none;
 }
 
 .musicPlayer.dragging .playerHeader {
   cursor: grabbing;
 }
 
+.headerHandle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .headerIcon {
   flex: 0 0 auto;
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   color: var(--sg-text-muted);
 }
 
 .headerLabel {
-  flex: 1;
-  min-width: 0;
   overflow: hidden;
   color: var(--sg-text);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -446,18 +420,18 @@ watch(
 .headerActions {
   display: flex;
   flex: 0 0 auto;
-  gap: 2px;
+  gap: 4px;
 }
 
 .headerBtn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 34px;
+  height: 34px;
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 999px;
   background: transparent;
   color: var(--sg-text-muted);
   cursor: pointer;
@@ -470,36 +444,40 @@ watch(
 }
 
 .headerBtn:focus-visible {
-  outline: 2px solid var(--sg-accent-light);
+  outline: 2px solid var(--sg-accent);
   outline-offset: -2px;
 }
 
 .headerBtn :deep(svg) {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
 }
 
 .playerBody {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  box-sizing: border-box;
-  padding: 12px;
+  gap: 12px;
 }
 
 .nowRow {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
+}
+
+.coverWrap {
+  position: relative;
+  flex: 0 0 auto;
+  width: 52px;
+  height: 52px;
 }
 
 .cover {
   display: block;
-  width: 48px;
-  height: 48px;
-  flex: 0 0 auto;
-  border-radius: 8px;
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
   background: var(--sg-surface-raised);
   object-fit: cover;
 }
@@ -512,8 +490,26 @@ watch(
 }
 
 .cover.placeholder :deep(svg) {
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
+}
+
+.coverSpinner {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--sg-page-bg) 70%, transparent);
+  color: var(--sg-text);
+  pointer-events: none;
+}
+
+.coverSpinner :deep(svg) {
+  width: 22px;
+  height: 22px;
+  animation: spin 0.9s linear infinite;
 }
 
 .nowInfo {
@@ -527,7 +523,7 @@ watch(
 .nowTitle {
   overflow: hidden;
   color: var(--sg-text);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -536,70 +532,39 @@ watch(
 .nowMeta {
   overflow: hidden;
   color: var(--sg-text-muted);
-  font-size: 12px;
+  font-size: 11px;
+  font-weight: 500;
+  opacity: 0.72;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.previewChip {
-  flex: 0 0 auto;
-  padding: 3px 8px;
-  border: 1px solid var(--sg-border);
-  border-radius: 999px;
-  background: var(--sg-surface-raised);
-  color: var(--sg-text-muted);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  white-space: nowrap;
+.nowMeta.error {
+  color: var(--sg-accent);
+  opacity: 1;
 }
 
-.actionBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 40px;
-  height: 40px;
+.retryLink {
+  align-self: flex-start;
+  margin-top: 2px;
   padding: 0;
   border: 0;
-  border-radius: 8px;
   background: transparent;
-  color: var(--sg-text-muted);
+  color: var(--sg-accent);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.15s ease-out, color 0.15s ease-out;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
-.actionBtn:hover:not(:disabled) {
-  background: var(--sg-surface-hover);
-  color: var(--sg-text);
+.retryLink:focus-visible {
+  outline: 2px solid var(--sg-accent);
+  outline-offset: 2px;
 }
 
-.actionBtn:focus-visible {
-  outline: 2px solid var(--sg-accent-light);
-  outline-offset: -2px;
-}
-
-.actionBtn:disabled {
-  cursor: default;
-  opacity: 0.4;
-}
-
-.actionBtn :deep(svg) {
-  width: 17px;
-  height: 17px;
-}
-
-.actionBtn.liked {
-  color: var(--sg-accent-light);
-}
-
-.actionBtn.liked :deep(svg) {
-  fill: currentColor;
-}
-
-.progressRow,
-.volumeRow {
+.progressRow {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -607,9 +572,9 @@ watch(
 
 .time {
   flex: 0 0 auto;
-  min-width: 34px;
+  min-width: 30px;
   color: var(--sg-text-muted);
-  font-size: 11px;
+  font-size: 10px;
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
@@ -619,14 +584,14 @@ watch(
   appearance: none;
   flex: 1;
   min-width: 0;
-  height: 18px;
+  height: 16px;
   margin: 0;
   background: transparent;
   cursor: pointer;
 }
 
 .range:focus-visible {
-  outline: 2px solid var(--sg-accent-light);
+  outline: 2px solid var(--sg-accent);
   outline-offset: 2px;
   border-radius: 999px;
 }
@@ -681,7 +646,7 @@ watch(
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .ctrlBtn {
@@ -689,11 +654,11 @@ watch(
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 44px;
-  height: 44px;
+  width: 34px;
+  height: 34px;
   padding: 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: 999px;
   background: transparent;
   color: var(--sg-text-muted);
   cursor: pointer;
@@ -706,27 +671,13 @@ watch(
 }
 
 .ctrlBtn:focus-visible {
-  outline: 2px solid var(--sg-accent-light);
+  outline: 2px solid var(--sg-accent);
   outline-offset: -2px;
 }
 
-.ctrlBtn.on {
-  color: var(--sg-accent-light);
-}
-
 .ctrlBtn :deep(svg) {
-  width: 18px;
-  height: 18px;
-}
-
-.volumeRow .ctrlBtn {
-  width: 36px;
-  height: 36px;
-}
-
-.volumeRow .ctrlBtn :deep(svg) {
-  width: 16px;
-  height: 16px;
+  width: 17px;
+  height: 17px;
 }
 
 .playBtn {
@@ -734,8 +685,8 @@ watch(
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 52px;
-  height: 52px;
+  width: 42px;
+  height: 42px;
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -746,12 +697,12 @@ watch(
 }
 
 .playBtn:hover:not(:disabled) {
-  background: var(--sg-accent-light);
-  transform: scale(1.04);
+  transform: scale(1.05);
+  opacity: 0.92;
 }
 
 .playBtn:focus-visible {
-  outline: 2px solid var(--sg-accent-light);
+  outline: 2px solid var(--sg-accent);
   outline-offset: 2px;
 }
 
@@ -761,22 +712,8 @@ watch(
 }
 
 .playBtn :deep(svg) {
-  width: 22px;
-  height: 22px;
-}
-
-.playerError {
-  margin: 0;
-  color: var(--sg-accent-light);
-  font-size: 12px;
-  text-align: center;
-}
-
-.playerStatus {
-  margin: 0;
-  color: var(--sg-text-muted);
-  font-size: 12px;
-  text-align: center;
+  width: 20px;
+  height: 20px;
 }
 
 @keyframes playerIn {
@@ -791,13 +728,19 @@ watch(
   }
 }
 
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .musicPlayer,
   .bubble,
   .headerBtn,
   .ctrlBtn,
   .playBtn,
-  .actionBtn {
+  .coverSpinner :deep(svg) {
     animation: none;
     transition: none;
   }

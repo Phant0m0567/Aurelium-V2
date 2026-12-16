@@ -5,6 +5,7 @@ import {
   Clock3,
   Heart,
   ListPlus,
+  Play,
   Plus,
   Search,
   Trash2,
@@ -16,16 +17,30 @@ import {
   createPlaylist,
   currentTrack,
   deletePlaylist,
+  isFollowing,
+  itunesAlbumTracks,
+  itunesArtistAlbums,
+  itunesArtistTracks,
   itunesChart,
+  itunesNewMusic,
   itunesSearch,
+  itunesSearchAlbums,
+  itunesSearchArtists,
   music,
   playTracks,
   removeFromPlaylist,
+  toggleFollow,
   trackKey,
+  type Album,
+  type Artist,
   type Track,
 } from '@/js/music';
 
+/* ------------------------------- tabs -------------------------------- */
+
 type Tab = 'home' | 'discover' | 'liked' | 'history' | 'playlists';
+type ViewId = 'tab' | 'search' | 'album' | 'artist';
+type Category = 'tracks' | 'albums' | 'artists';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'home', label: 'Home' },
@@ -35,24 +50,26 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'playlists', label: 'Playlists' },
 ];
 
-const GENRES = [
-  'Pop',
-  'Hip-Hop',
-  'Rock',
-  'Country',
-  'Electronic',
-  'R&B/Soul',
-  'Latin',
-  'Indie',
-  'K-Pop',
-  'Holiday',
-];
-
 const tab = ref<Tab>('home');
+const view = ref<ViewId>('tab');
+const searchCategory = ref<Category>('tracks');
+const viewStack: { view: ViewId; tab: Tab; searchCategory: Category }[] = [];
+
 const tabEls: Record<string, HTMLElement | null> = {};
 
 function setTabRef(id: string, el: unknown) {
   tabEls[id] = (el as HTMLElement | null) ?? null;
+}
+
+function pushView() {
+  viewStack.push({ view: view.value, tab: tab.value, searchCategory: searchCategory.value });
+}
+
+function setTab(t: Tab) {
+  if (view.value === 'tab' && tab.value === t) return;
+  pushView();
+  view.value = 'tab';
+  tab.value = t;
 }
 
 function onTabKeydown(e: KeyboardEvent) {
@@ -62,21 +79,38 @@ function onTabKeydown(e: KeyboardEvent) {
   const current = ids.indexOf(tab.value);
   const delta = e.key === 'ArrowRight' ? 1 : -1;
   const targetId = ids[(current + delta + ids.length) % ids.length]!;
-  tab.value = targetId;
+  setTab(targetId);
   void nextTick(() => tabEls[targetId]?.focus());
 }
 
-/* ------------------------------ search ------------------------------ */
+function goBack() {
+  const prev = viewStack.pop();
+  if (!prev) return;
+  view.value = prev.view;
+  tab.value = prev.tab;
+  searchCategory.value = prev.searchCategory;
+}
+
+/* ------------------------------ search ------------------------------- */
 
 const searchInput = ref('');
-const results = ref<Track[]>([]);
-const resultsLoading = ref(false);
-const resultsError = ref('');
-const resultsQuery = ref('');
+const searchQuery = ref('');
+const searchResults = ref<{ tracks: Track[]; albums: Album[]; artists: Artist[] }>({
+  tracks: [],
+  albums: [],
+  artists: [],
+});
+const searchLoading = ref(false);
+const searchError = ref('');
 let searchToken = 0;
 
 function onSearchSubmit() {
-  runSearch(searchInput.value);
+  const q = searchInput.value.trim();
+  if (!q) return;
+  pushView();
+  view.value = 'search';
+  searchCategory.value = 'tracks';
+  void runSearch(q);
 }
 
 function clearSearch() {
@@ -85,26 +119,33 @@ function clearSearch() {
 
 async function runSearch(query: string) {
   const q = query.trim();
-  if (!q || resultsLoading.value) return;
+  if (!q) return;
   const token = ++searchToken;
-  tab.value = 'discover';
-  resultsQuery.value = q;
-  resultsLoading.value = true;
-  resultsError.value = '';
-  results.value = [];
+  searchQuery.value = q;
+  searchLoading.value = true;
+  searchError.value = '';
+  searchResults.value = { tracks: [], albums: [], artists: [] };
   try {
-    const found = await itunesSearch(q);
+    const [tracks, albums, artists] = await Promise.all([
+      itunesSearch(q),
+      itunesSearchAlbums(q),
+      itunesSearchArtists(q),
+    ]);
     if (token !== searchToken) return;
-    results.value = found;
+    searchResults.value = { tracks, albums, artists };
   } catch {
     if (token !== searchToken) return;
-    resultsError.value = 'Search failed right now.';
+    searchError.value = 'Search failed right now.';
   } finally {
-    if (token === searchToken) resultsLoading.value = false;
+    if (token === searchToken) searchLoading.value = false;
   }
 }
 
-/* ----------------------------- trending ----------------------------- */
+function retrySearch() {
+  void runSearch(searchQuery.value);
+}
+
+/* ----------------------------- trending ------------------------------ */
 
 const trending = ref<Track[]>([]);
 const trendingLoading = ref(false);
@@ -128,11 +169,143 @@ async function loadTrending() {
   }
 }
 
-onMounted(() => {
-  void loadTrending();
-});
+/* ----------------------------- new music ----------------------------- */
 
-/* ------------------------------ playing ----------------------------- */
+const newMusic = ref<Track[]>([]);
+const newMusicLoading = ref(false);
+const newMusicError = ref('');
+let newMusicToken = 0;
+
+async function loadNewMusic() {
+  if (newMusicLoading.value || newMusic.value.length) return;
+  const token = ++newMusicToken;
+  newMusicLoading.value = true;
+  newMusicError.value = '';
+  try {
+    const list = await itunesNewMusic(50);
+    if (token !== newMusicToken) return;
+    newMusic.value = list;
+  } catch {
+    if (token !== newMusicToken) return;
+    newMusicError.value = 'New music failed to load.';
+  } finally {
+    if (token === newMusicToken) newMusicLoading.value = false;
+  }
+}
+
+/* --------------------------- album detail ---------------------------- */
+
+const albumDetail = ref<{
+  album: Album | null
+  tracks: Track[]
+  loading: boolean
+  error: string
+}>({ album: null, tracks: [], loading: false, error: '' });
+let albumToken = 0;
+
+async function openAlbum(album: Album) {
+  pushView();
+  view.value = 'album';
+  const token = ++albumToken;
+  albumDetail.value = { album, tracks: [], loading: true, error: '' };
+  try {
+    const tracks = await itunesAlbumTracks(album.id);
+    if (token !== albumToken) return;
+    albumDetail.value = { album, tracks, loading: false, error: '' };
+  } catch {
+    if (token !== albumToken) return;
+    albumDetail.value = { album, tracks: [], loading: false, error: 'Failed to load album tracks.' };
+  }
+}
+
+function retryAlbum() {
+  const album = albumDetail.value.album;
+  if (album) void openAlbum(album);
+}
+
+/* -------------------------- artist detail ---------------------------- */
+
+const artistDetail = ref<{
+  artist: Artist | null
+  tracks: Track[]
+  albums: Album[]
+  loading: boolean
+  error: string
+}>({ artist: null, tracks: [], albums: [], loading: false, error: '' });
+let artistToken = 0;
+
+async function openArtist(artist: Artist) {
+  pushView();
+  view.value = 'artist';
+  const token = ++artistToken;
+  artistDetail.value = { artist, tracks: [], albums: [], loading: true, error: '' };
+  try {
+    const [tracks, albums] = await Promise.all([
+      itunesArtistTracks(artist.id),
+      itunesArtistAlbums(artist.id),
+    ]);
+    if (token !== artistToken) return;
+    artistDetail.value = { artist, tracks, albums, loading: false, error: '' };
+  } catch {
+    if (token !== artistToken) return;
+    artistDetail.value = { artist, tracks: [], albums: [], loading: false, error: 'Failed to load artist.' };
+  }
+}
+
+function retryArtist() {
+  const artist = artistDetail.value.artist;
+  if (artist) void openArtist(artist);
+}
+
+/* ------------------------------ helpers ------------------------------ */
+
+function albumMeta(album: Album): string {
+  const parts: string[] = [];
+  if (album.artist) parts.push(album.artist);
+  if (album.year) parts.push(album.year);
+  parts.push('ALBUM');
+  return parts.join(' • ');
+}
+
+function albumDetailMeta(album: Album, trackCount: number): string {
+  const parts: string[] = [];
+  if (album.artist) parts.push(album.artist);
+  if (album.year) parts.push(album.year);
+  parts.push(`${trackCount} ${trackCount === 1 ? 'track' : 'tracks'}`);
+  parts.push('ALBUM');
+  return parts.join(' • ');
+}
+
+function hashName(name: string): number {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) {
+    h = (Math.imul(h, 31) + name.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h);
+}
+
+function artistGradient(name: string): string {
+  const h = hashName(name);
+  return `linear-gradient(135deg, hsl(${h % 360}, 40%, 30%), hsl(${(h + 40) % 360}, 40%, 20%))`;
+}
+
+function initials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return '?';
+  const first = words[0]![0] ?? '';
+  const last = words.length > 1 ? words[words.length - 1]![0] ?? '' : '';
+  return (first + last).toUpperCase() || '?';
+}
+
+function isArtistFollowed(artistId: string): boolean {
+  return isFollowing(artistId);
+}
+
+function onFollow(artist: Artist) {
+  toggleFollow(artist.id);
+}
+
+/* ------------------------------ playing ------------------------------ */
 
 const currentKey = computed(() => {
   const t = currentTrack();
@@ -143,10 +316,15 @@ function playFrom(list: Track[], index: number, source: string) {
   playTracks(list, index, source);
 }
 
+function playAll(list: Track[], source: string) {
+  if (!list.length) return;
+  playTracks(list, 0, source);
+}
+
 const likedTracks = computed(() => music.liked);
 const historyTracks = computed(() => music.history.map((h) => h.track));
 
-/* ----------------------------- playlists ---------------------------- */
+/* ----------------------------- playlists ----------------------------- */
 
 const newPlaylistName = ref('');
 const openPlaylistId = ref<string | null>(null);
@@ -210,10 +388,16 @@ function fmtDate(ts: number): string {
     day: 'numeric',
   });
 }
+
+onMounted(() => {
+  void loadTrending();
+  void loadNewMusic();
+});
 </script>
 
 <template>
   <div class="musicPage">
+    <!-- Sticky header: pill tab bar + pill search -->
     <div class="musicTop">
       <div class="tabsScroll">
         <div class="tabs" role="tablist" aria-label="Music sections" @keydown="onTabKeydown">
@@ -223,12 +407,12 @@ function fmtDate(ts: number): string {
             :id="`music-tab-${t.id}`"
             :ref="(el) => setTabRef(t.id, el)"
             class="tab"
-            :class="{ active: tab === t.id }"
+            :class="{ active: tab === t.id && view === 'tab' }"
             type="button"
             role="tab"
-            :aria-selected="tab === t.id"
-            :tabindex="tab === t.id ? 0 : -1"
-            @click="tab = t.id"
+            :aria-selected="tab === t.id && view === 'tab'"
+            :tabindex="tab === t.id && view === 'tab' ? 0 : -1"
+            @click="setTab(t.id)"
           >
             {{ t.label }}
           </button>
@@ -257,65 +441,282 @@ function fmtDate(ts: number): string {
       </form>
     </div>
 
-    <!-- Home -->
-    <section v-if="tab === 'home'" class="tabPanel" role="tabpanel" aria-labelledby="music-tab-home">
-      <div class="hero">
-        <p class="kicker">Listen</p>
-        <h1 class="heroTitle">Music</h1>
-        <p class="heroSub">Choose a track, keep the queue going, or search for something else.</p>
-      </div>
+    <!-- ===================== TAB CONTENT VIEW ===================== -->
+    <template v-if="view === 'tab'">
+      <!-- Home -->
+      <section v-if="tab === 'home'" class="tabPanel" role="tabpanel" aria-labelledby="music-tab-home">
+        <div class="hero">
+          <p class="kicker">Listen</p>
+          <h1 class="heroTitle">Music</h1>
+          <p class="heroSub">Choose a track, keep the queue going, or search for something else.</p>
+        </div>
 
-      <h2 class="sectionTitle">Trending Songs</h2>
+        <h2 class="sectionTitle">Trending Songs</h2>
 
-      <div v-if="trendingLoading" class="trackGrid" aria-hidden="true">
-        <div
-          v-for="i in 10"
-          :key="i"
-          class="skeletonRow"
-          :style="{ animationDelay: `${(i % 10) * 90}ms` }"
-        ></div>
-      </div>
+        <div v-if="trendingLoading" class="trackGrid" aria-hidden="true">
+          <div
+            v-for="i in 10"
+            :key="i"
+            class="skeletonRow"
+            :style="{ animationDelay: `${(i % 10) * 90}ms` }"
+          ></div>
+        </div>
 
-      <div v-else-if="trendingError" class="pageError" role="alert">
-        <TriangleAlert aria-hidden="true" />
-        {{ trendingError }}
-        <button class="retryBtn" type="button" @click="loadTrending">Retry</button>
-      </div>
+        <div v-else-if="trendingError" class="pageError" role="alert">
+          <TriangleAlert aria-hidden="true" />
+          {{ trendingError }}
+          <button class="retryBtn" type="button" @click="loadTrending">Retry</button>
+        </div>
 
-      <div v-else-if="trending.length" class="trackGrid">
-        <MusicTrackRow
-          v-for="(t, i) in trending"
-          :key="trackKey(t)"
-          :track="t"
-          :active="trackKey(t) === currentKey"
-          @play="playFrom(trending, i, 'Trending')"
-        />
-      </div>
-    </section>
+        <div v-else-if="trending.length" class="trackGrid">
+          <MusicTrackRow
+            v-for="(t, i) in trending"
+            :key="trackKey(t)"
+            :track="t"
+            :active="trackKey(t) === currentKey"
+            @play="playFrom(trending, i, 'Trending')"
+          />
+        </div>
+      </section>
 
-    <!-- Discover -->
-    <section
-      v-else-if="tab === 'discover'"
-      class="tabPanel"
-      role="tabpanel"
-      aria-labelledby="music-tab-discover"
-    >
-      <h2 class="sectionTitle">Discover</h2>
+      <!-- Discover -->
+      <section
+        v-else-if="tab === 'discover'"
+        class="tabPanel"
+        role="tabpanel"
+        aria-labelledby="music-tab-discover"
+      >
+        <h1 class="compactHeroTitle">Discover</h1>
 
-      <div class="chips" role="group" aria-label="Genres">
+        <div class="sectionHead">
+          <h2 class="sectionTitle">New music</h2>
+          <button
+            class="playAllBtn"
+            type="button"
+            :disabled="!newMusic.length"
+            @click="playAll(newMusic, 'New music')"
+          >
+            <Play aria-hidden="true" />
+            <span>Play all</span>
+          </button>
+        </div>
+
+        <div v-if="newMusicLoading" class="trackGrid" aria-hidden="true">
+          <div
+            v-for="i in 10"
+            :key="i"
+            class="skeletonRow"
+            :style="{ animationDelay: `${(i % 10) * 90}ms` }"
+          ></div>
+        </div>
+
+        <div v-else-if="newMusicError" class="pageError" role="alert">
+          <TriangleAlert aria-hidden="true" />
+          {{ newMusicError }}
+          <button class="retryBtn" type="button" @click="loadNewMusic">Retry</button>
+        </div>
+
+        <div v-else-if="newMusic.length" class="trackGrid">
+          <MusicTrackRow
+            v-for="(t, i) in newMusic"
+            :key="trackKey(t)"
+            :track="t"
+            :active="trackKey(t) === currentKey"
+            @play="playFrom(newMusic, i, 'New music')"
+          />
+        </div>
+      </section>
+
+      <!-- Liked -->
+      <section
+        v-else-if="tab === 'liked'"
+        class="tabPanel"
+        role="tabpanel"
+        aria-labelledby="music-tab-liked"
+      >
+        <h2 class="sectionTitle">Liked</h2>
+
+        <div v-if="likedTracks.length" class="trackGrid">
+          <MusicTrackRow
+            v-for="(t, i) in likedTracks"
+            :key="trackKey(t)"
+            :track="t"
+            :active="trackKey(t) === currentKey"
+            @play="playFrom(likedTracks, i, 'Liked')"
+          />
+        </div>
+
+        <div v-else class="emptyState">
+          <span class="emptyIcon" aria-hidden="true"><Heart /></span>
+          <p>Tracks you like will show up here</p>
+        </div>
+      </section>
+
+      <!-- History -->
+      <section
+        v-else-if="tab === 'history'"
+        class="tabPanel"
+        role="tabpanel"
+        aria-labelledby="music-tab-history"
+      >
+        <h2 class="sectionTitle">History</h2>
+
+        <div v-if="historyTracks.length" class="trackGrid">
+          <MusicTrackRow
+            v-for="(entry, i) in music.history"
+            :key="`${entry.at}-${trackKey(entry.track)}`"
+            :track="entry.track"
+            :active="trackKey(entry.track) === currentKey"
+            @play="playFrom(historyTracks, i, 'History')"
+          />
+        </div>
+
+        <div v-else class="emptyState">
+          <span class="emptyIcon" aria-hidden="true"><Clock3 /></span>
+          <p>Nothing here yet — play something!</p>
+        </div>
+      </section>
+
+      <!-- Playlists -->
+      <section
+        v-else
+        class="tabPanel"
+        role="tabpanel"
+        aria-labelledby="music-tab-playlists"
+      >
+        <template v-if="!openPlaylistId">
+          <h2 class="sectionTitle">Playlists</h2>
+
+          <form class="playlistForm" @submit.prevent="onCreatePlaylist">
+            <label class="visuallyHidden" for="newPlaylistName">New playlist name</label>
+            <input
+              id="newPlaylistName"
+              v-model="newPlaylistName"
+              type="text"
+              placeholder="New playlist name"
+              autocomplete="off"
+            />
+            <button
+              class="createBtn"
+              type="submit"
+              aria-label="Create playlist"
+              :disabled="!newPlaylistName.trim()"
+            >
+              <Plus aria-hidden="true" />
+            </button>
+          </form>
+
+          <div v-if="music.playlists.length" class="playlistGrid">
+            <button
+              v-for="p in music.playlists"
+              :key="p.id"
+              class="playlistCard"
+              type="button"
+              @click="openPlaylistId = p.id"
+            >
+              <span class="playlistName">{{ p.name }}</span>
+              <span class="playlistMeta">
+                {{ p.tracks.length }} {{ p.tracks.length === 1 ? 'track' : 'tracks' }} ·
+                {{ fmtDate(p.createdAt) }}
+              </span>
+            </button>
+          </div>
+
+          <div v-else class="emptyState">
+            <span class="emptyIcon" aria-hidden="true"><ListPlus /></span>
+            <p>No playlists yet — create one above</p>
+          </div>
+        </template>
+
+        <template v-else>
+          <div class="playlistHeader">
+            <button
+              class="backBtn"
+              type="button"
+              aria-label="Back to playlists"
+              title="Back"
+              @click="openPlaylistId = null"
+            >
+              <ArrowLeft aria-hidden="true" />
+            </button>
+            <div class="playlistHeading">
+              <h2 class="sectionTitle">{{ openPlaylistName }}</h2>
+              <span class="playlistMeta">{{ openPlaylistMeta }}</span>
+            </div>
+            <button
+              class="dangerBtn"
+              type="button"
+              aria-label="Delete playlist"
+              title="Delete playlist"
+              @click="deleteOpenPlaylist"
+            >
+              <Trash2 aria-hidden="true" />
+            </button>
+          </div>
+
+          <div v-if="openPlaylistTracks.length" class="trackGrid">
+            <div v-for="(t, i) in openPlaylistTracks" :key="trackKey(t)" class="playlistRow">
+              <MusicTrackRow
+                class="playlistRowTrack"
+                :track="t"
+                :active="trackKey(t) === currentKey"
+                @play="playFromOpen(i)"
+              />
+              <button
+                class="removeBtn"
+                type="button"
+                :aria-label="`Remove ${t.title} from playlist`"
+                title="Remove from playlist"
+                @click="removeFromOpen(trackKey(t))"
+              >
+                <Trash2 aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          <p v-else class="emptyLine">This playlist is empty — add tracks with the + button on any song.</p>
+        </template>
+      </section>
+    </template>
+
+    <!-- ===================== SEARCH RESULTS VIEW ===================== -->
+    <section v-else-if="view === 'search'" class="tabPanel">
+      <h2 class="sectionTitle">Search results for “{{ searchQuery }}”</h2>
+
+      <div class="categoryTabs" role="tablist" aria-label="Search result categories">
         <button
-          v-for="g in GENRES"
-          :key="g"
-          class="chip"
-          :class="{ active: resultsQuery === g }"
+          class="categoryTab"
+          :class="{ active: searchCategory === 'tracks' }"
           type="button"
-          @click="runSearch(g)"
+          role="tab"
+          :aria-selected="searchCategory === 'tracks'"
+          @click="searchCategory = 'tracks'"
         >
-          {{ g }}
+          Tracks
+        </button>
+        <button
+          class="categoryTab"
+          :class="{ active: searchCategory === 'albums' }"
+          type="button"
+          role="tab"
+          :aria-selected="searchCategory === 'albums'"
+          @click="searchCategory = 'albums'"
+        >
+          Albums
+        </button>
+        <button
+          class="categoryTab"
+          :class="{ active: searchCategory === 'artists' }"
+          type="button"
+          role="tab"
+          :aria-selected="searchCategory === 'artists'"
+          @click="searchCategory = 'artists'"
+        >
+          Artists
         </button>
       </div>
 
-      <div v-if="resultsLoading" class="trackGrid" aria-hidden="true">
+      <div v-if="searchLoading" class="trackGrid" aria-hidden="true">
         <div
           v-for="i in 8"
           :key="i"
@@ -324,176 +725,212 @@ function fmtDate(ts: number): string {
         ></div>
       </div>
 
-      <div v-else-if="resultsError" class="pageError" role="alert">
+      <div v-else-if="searchError" class="pageError" role="alert">
         <TriangleAlert aria-hidden="true" />
-        {{ resultsError }}
-        <button class="retryBtn" type="button" @click="runSearch(resultsQuery)">Retry</button>
+        {{ searchError }}
+        <button class="retryBtn" type="button" @click="retrySearch">Retry</button>
       </div>
 
-      <template v-else-if="results.length">
-        <h3 class="subTitle">Results for “{{ resultsQuery }}”</h3>
-        <div class="trackGrid">
-          <MusicTrackRow
-            v-for="(t, i) in results"
-            :key="trackKey(t)"
-            :track="t"
-            :active="trackKey(t) === currentKey"
-            @play="playFrom(results, i, `Search: ${resultsQuery}`)"
-          />
+      <template v-else>
+        <!-- Tracks panel -->
+        <div v-if="searchCategory === 'tracks'">
+          <div v-if="searchResults.tracks.length" class="trackGrid">
+            <MusicTrackRow
+              v-for="(t, i) in searchResults.tracks"
+              :key="trackKey(t)"
+              :track="t"
+              :active="trackKey(t) === currentKey"
+              @play="playFrom(searchResults.tracks, i, `Search: ${searchQuery}`)"
+            />
+          </div>
+          <p v-else class="emptyLine">No tracks found.</p>
+        </div>
+
+        <!-- Albums panel -->
+        <div v-else-if="searchCategory === 'albums'">
+          <div v-if="searchResults.albums.length" class="albumGrid">
+            <button
+              v-for="a in searchResults.albums"
+              :key="a.id"
+              class="albumCard"
+              type="button"
+              :aria-label="`Open album ${a.name} by ${a.artist}`"
+              @click="openAlbum(a)"
+            >
+              <div
+                class="albumCover"
+                :style="{ backgroundImage: `url(${a.artwork})` }"
+                aria-hidden="true"
+              ></div>
+              <span class="albumTitle">{{ a.name }}</span>
+              <span class="albumMeta">{{ albumMeta(a) }}</span>
+            </button>
+          </div>
+          <p v-else class="emptyLine">No albums found.</p>
+        </div>
+
+        <!-- Artists panel -->
+        <div v-else>
+          <div v-if="searchResults.artists.length" class="artistGrid">
+            <button
+              v-for="a in searchResults.artists"
+              :key="a.id"
+              class="artistCard"
+              type="button"
+              :aria-label="`Open artist ${a.name}`"
+              @click="openArtist(a)"
+            >
+              <span
+                class="artistAvatar"
+                :style="{ background: artistGradient(a.name) }"
+                aria-hidden="true"
+              >
+                {{ initials(a.name) }}
+              </span>
+              <span class="artistBody">
+                <span class="artistName">{{ a.name }}</span>
+                <span v-if="a.genre" class="artistMeta">{{ a.genre }}</span>
+              </span>
+            </button>
+          </div>
+          <p v-else class="emptyLine">No artists found.</p>
         </div>
       </template>
-
-      <p v-else class="emptyLine">Pick a genre above or search for an artist, track or album.</p>
     </section>
 
-    <!-- Liked -->
-    <section
-      v-else-if="tab === 'liked'"
-      class="tabPanel"
-      role="tabpanel"
-      aria-labelledby="music-tab-liked"
-    >
-      <h2 class="sectionTitle">Liked</h2>
+    <!-- ===================== ALBUM DETAIL VIEW ===================== -->
+    <section v-else-if="view === 'album' && albumDetail.album" class="tabPanel">
+      <button class="detailBack" type="button" @click="goBack">
+        <ArrowLeft aria-hidden="true" />
+        <span>Back</span>
+      </button>
 
-      <div v-if="likedTracks.length" class="trackGrid">
+      <div class="albumHero">
+        <img
+          :src="albumDetail.album.artwork"
+          class="albumHeroCover"
+          alt=""
+          draggable="false"
+        />
+        <div class="albumHeroCopy">
+          <p class="detailKicker">Album</p>
+          <h2 class="detailTitle">{{ albumDetail.album.name }}</h2>
+          <p class="detailMeta">
+            {{ albumDetailMeta(albumDetail.album, albumDetail.tracks.length || albumDetail.album.trackCount || 0) }}
+          </p>
+        </div>
+      </div>
+
+      <h3 class="sectionLabel">Top songs</h3>
+
+      <div v-if="albumDetail.loading" class="trackStack" aria-hidden="true">
+        <div
+          v-for="i in 6"
+          :key="i"
+          class="skeletonRow"
+          :style="{ animationDelay: `${(i % 6) * 90}ms` }"
+        ></div>
+      </div>
+
+      <div v-else-if="albumDetail.error" class="pageError" role="alert">
+        <TriangleAlert aria-hidden="true" />
+        {{ albumDetail.error }}
+        <button class="retryBtn" type="button" @click="retryAlbum">Retry</button>
+      </div>
+
+      <div v-else-if="albumDetail.tracks.length" class="trackStack">
         <MusicTrackRow
-          v-for="(t, i) in likedTracks"
+          v-for="(t, i) in albumDetail.tracks"
           :key="trackKey(t)"
           :track="t"
           :active="trackKey(t) === currentKey"
-          @play="playFrom(likedTracks, i, 'Liked')"
+          @play="playFrom(albumDetail.tracks, i, `Album: ${albumDetail.album?.name ?? ''}`)"
         />
       </div>
 
-      <div v-else class="emptyState">
-        <span class="emptyIcon" aria-hidden="true"><Heart /></span>
-        <p>Tracks you like will show up here</p>
-      </div>
+      <p v-else class="emptyLine">No tracks available for this album.</p>
     </section>
 
-    <!-- History -->
-    <section
-      v-else-if="tab === 'history'"
-      class="tabPanel"
-      role="tabpanel"
-      aria-labelledby="music-tab-history"
-    >
-      <h2 class="sectionTitle">History</h2>
+    <!-- ===================== ARTIST DETAIL VIEW ===================== -->
+    <section v-else-if="view === 'artist' && artistDetail.artist" class="tabPanel">
+      <button class="detailBack" type="button" @click="goBack">
+        <ArrowLeft aria-hidden="true" />
+        <span>Back</span>
+      </button>
 
-      <div v-if="historyTracks.length" class="trackGrid">
-        <MusicTrackRow
-          v-for="(entry, i) in music.history"
-          :key="`${entry.at}-${trackKey(entry.track)}`"
-          :track="entry.track"
-          :active="trackKey(entry.track) === currentKey"
-          @play="playFrom(historyTracks, i, 'History')"
-        />
-      </div>
-
-      <div v-else class="emptyState">
-        <span class="emptyIcon" aria-hidden="true"><Clock3 /></span>
-        <p>Nothing here yet — play something!</p>
-      </div>
-    </section>
-
-    <!-- Playlists -->
-    <section
-      v-else
-      class="tabPanel"
-      role="tabpanel"
-      aria-labelledby="music-tab-playlists"
-    >
-      <template v-if="!openPlaylistId">
-        <h2 class="sectionTitle">Playlists</h2>
-
-        <form class="playlistForm" @submit.prevent="onCreatePlaylist">
-          <label class="visuallyHidden" for="newPlaylistName">New playlist name</label>
-          <input
-            id="newPlaylistName"
-            v-model="newPlaylistName"
-            type="text"
-            placeholder="New playlist name"
-            autocomplete="off"
-          />
+      <div class="artistHero">
+        <span
+          class="artistHeroAvatar"
+          :style="{ background: artistGradient(artistDetail.artist.name) }"
+          aria-hidden="true"
+        >
+          {{ initials(artistDetail.artist.name) }}
+        </span>
+        <div class="artistHeroCopy">
+          <p class="detailKicker">Artist</p>
+          <h2 class="detailTitle">{{ artistDetail.artist.name }}</h2>
+          <p v-if="artistDetail.artist.genre" class="detailMeta">{{ artistDetail.artist.genre }}</p>
           <button
-            class="createBtn"
-            type="submit"
-            aria-label="Create playlist"
-            :disabled="!newPlaylistName.trim()"
-          >
-            <Plus aria-hidden="true" />
-          </button>
-        </form>
-
-        <div v-if="music.playlists.length" class="playlistGrid">
-          <button
-            v-for="p in music.playlists"
-            :key="p.id"
-            class="playlistCard"
+            class="followBtn"
             type="button"
-            @click="openPlaylistId = p.id"
+            :aria-pressed="isArtistFollowed(artistDetail.artist.id)"
+            @click="onFollow(artistDetail.artist)"
           >
-            <span class="playlistName">{{ p.name }}</span>
-            <span class="playlistMeta">
-              {{ p.tracks.length }} {{ p.tracks.length === 1 ? 'track' : 'tracks' }} ·
-              {{ fmtDate(p.createdAt) }}
-            </span>
+            {{ isArtistFollowed(artistDetail.artist.id) ? 'Following' : 'Follow' }}
           </button>
         </div>
+      </div>
 
-        <div v-else class="emptyState">
-          <span class="emptyIcon" aria-hidden="true"><ListPlus /></span>
-          <p>No playlists yet — create one above</p>
-        </div>
-      </template>
+      <h3 class="sectionLabel">Top songs</h3>
+
+      <div v-if="artistDetail.loading" class="trackGrid" aria-hidden="true">
+        <div
+          v-for="i in 8"
+          :key="i"
+          class="skeletonRow"
+          :style="{ animationDelay: `${(i % 8) * 90}ms` }"
+        ></div>
+      </div>
+
+      <div v-else-if="artistDetail.error" class="pageError" role="alert">
+        <TriangleAlert aria-hidden="true" />
+        {{ artistDetail.error }}
+        <button class="retryBtn" type="button" @click="retryArtist">Retry</button>
+      </div>
 
       <template v-else>
-        <div class="playlistHeader">
-          <button
-            class="backBtn"
-            type="button"
-            aria-label="Back to playlists"
-            title="Back"
-            @click="openPlaylistId = null"
-          >
-            <ArrowLeft aria-hidden="true" />
-          </button>
-          <div class="playlistHeading">
-            <h2 class="sectionTitle">{{ openPlaylistName }}</h2>
-            <span class="playlistMeta">{{ openPlaylistMeta }}</span>
-          </div>
-          <button
-            class="dangerBtn"
-            type="button"
-            aria-label="Delete playlist"
-            title="Delete playlist"
-            @click="deleteOpenPlaylist"
-          >
-            <Trash2 aria-hidden="true" />
-          </button>
+        <div v-if="artistDetail.tracks.length" class="trackGrid">
+          <MusicTrackRow
+            v-for="(t, i) in artistDetail.tracks"
+            :key="trackKey(t)"
+            :track="t"
+            :active="trackKey(t) === currentKey"
+            @play="playFrom(artistDetail.tracks, i, `Artist: ${artistDetail.artist?.name ?? ''}`)"
+          />
         </div>
+        <p v-else class="emptyLine">No tracks available for this artist.</p>
 
-        <div v-if="openPlaylistTracks.length" class="trackGrid">
-          <div v-for="(t, i) in openPlaylistTracks" :key="trackKey(t)" class="playlistRow">
-            <MusicTrackRow
-              class="playlistRowTrack"
-              :track="t"
-              :active="trackKey(t) === currentKey"
-              @play="playFromOpen(i)"
-            />
+        <template v-if="artistDetail.albums.length">
+          <h3 class="sectionLabel">Albums</h3>
+          <div class="albumGrid">
             <button
-              class="removeBtn"
+              v-for="a in artistDetail.albums"
+              :key="a.id"
+              class="albumCard"
               type="button"
-              :aria-label="`Remove ${t.title} from playlist`"
-              title="Remove from playlist"
-              @click="removeFromOpen(trackKey(t))"
+              :aria-label="`Open album ${a.name} by ${a.artist}`"
+              @click="openAlbum(a)"
             >
-              <Trash2 aria-hidden="true" />
+              <div
+                class="albumCover"
+                :style="{ backgroundImage: `url(${a.artwork})` }"
+                aria-hidden="true"
+              ></div>
+              <span class="albumTitle">{{ a.name }}</span>
+              <span class="albumMeta">{{ albumMeta(a) }}</span>
             </button>
           </div>
-        </div>
-
-        <p v-else class="emptyLine">This playlist is empty — add tracks with the + button on any song.</p>
+        </template>
       </template>
     </section>
   </div>
@@ -526,6 +963,18 @@ function fmtDate(ts: number): string {
   background: transparent;
 }
 
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* ------------------------------ top bar ----------------------------- */
 
 .musicTop {
@@ -534,7 +983,7 @@ function fmtDate(ts: number): string {
   z-index: 10;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   box-sizing: border-box;
   padding: 16px 0 12px;
   border-bottom: 1px solid color-mix(in srgb, var(--sg-border) 60%, transparent);
@@ -555,19 +1004,22 @@ function fmtDate(ts: number): string {
 
 .tabs {
   display: inline-flex;
+  flex: 0 0 auto;
   gap: 4px;
   box-sizing: border-box;
   margin: 0 auto;
   padding: 4px;
   border: 1px solid var(--sg-border);
   border-radius: 999px;
-  background: var(--sg-surface);
+  background: color-mix(in srgb, var(--sg-surface) 88%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
 .tab {
   flex: 0 0 auto;
-  min-height: 38px;
-  padding: 0 16px;
+  min-height: 34px;
+  padding: 8px 14px;
   border: 0;
   border-radius: 999px;
   background: transparent;
@@ -584,7 +1036,7 @@ function fmtDate(ts: number): string {
 }
 
 .tab:focus-visible {
-  outline: 2px solid var(--sg-accent-light);
+  outline: 2px solid var(--sg-accent);
   outline-offset: -2px;
 }
 
@@ -600,18 +1052,16 @@ function fmtDate(ts: number): string {
   gap: 10px;
   box-sizing: border-box;
   width: 100%;
-  height: 48px;
-  padding: 0 8px 0 16px;
+  min-height: 48px;
+  padding: 10px 24px;
   border: 1px solid var(--sg-border);
   border-radius: 999px;
   background: var(--sg-surface);
-  box-shadow: 0 6px 16px var(--sg-shadow-soft);
-  transition: border-color 0.15s ease-out, box-shadow 0.15s ease-out;
+  transition: border-color 0.15s ease-out;
 }
 
 .searchForm:focus-within {
   border-color: color-mix(in srgb, var(--sg-accent) 45%, var(--sg-border));
-  box-shadow: 0 6px 16px var(--sg-shadow-soft);
 }
 
 .searchIcon {
@@ -628,7 +1078,7 @@ function fmtDate(ts: number): string {
   background: transparent;
   color: var(--sg-text);
   font-family: inherit;
-  font-size: 14px;
+  font-size: 15px;
 }
 
 .searchForm input:focus {
@@ -644,8 +1094,8 @@ function fmtDate(ts: number): string {
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 36px;
-  height: 36px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -661,13 +1111,13 @@ function fmtDate(ts: number): string {
 }
 
 .clearBtn:focus-visible {
-  outline: 2px solid var(--sg-accent-light);
+  outline: 2px solid var(--sg-accent);
   outline-offset: -2px;
 }
 
 .clearBtn :deep(svg) {
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
 }
 
 /* -------------------------------- hero ------------------------------ */
@@ -680,25 +1130,36 @@ function fmtDate(ts: number): string {
   margin: 0 0 6px;
   color: var(--sg-text-muted);
   font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.22em;
+  font-weight: 600;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
 .heroTitle {
   margin: 0 0 8px;
   color: var(--sg-text);
-  font-size: clamp(32px, 6vw, 38px);
-  font-weight: 800;
+  font-size: 43px;
+  font-weight: 700;
   letter-spacing: -0.01em;
   line-height: 1.1;
 }
 
 .heroSub {
   margin: 0;
+  max-width: 520px;
   color: var(--sg-text-muted);
-  font-size: 14px;
+  font-size: 16px;
+  font-weight: 400;
   line-height: 1.5;
+}
+
+.compactHeroTitle {
+  margin: 18px 0 22px;
+  color: var(--sg-text);
+  font-size: 40px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.1;
 }
 
 /* ------------------------------ sections ---------------------------- */
@@ -707,18 +1168,66 @@ function fmtDate(ts: number): string {
   animation: fadeIn 180ms ease-out both;
 }
 
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 4px 0 14px;
+}
+
 .sectionTitle {
   margin: 4px 0 14px;
   color: var(--sg-text);
-  font-size: 18px;
+  font-size: 22px;
   font-weight: 700;
+  line-height: 1.2;
 }
 
-.subTitle {
-  margin: 18px 0 10px;
+.sectionLabel {
+  margin: 22px 0 12px;
   color: var(--sg-text-muted);
-  font-size: 14px;
+  font-size: 11px;
   font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.playAllBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding: 8px 24px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--sg-accent);
+  color: var(--sg-page-bg);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.15s ease-out, transform 0.15s ease-out;
+}
+
+.playAllBtn:hover:not(:disabled) {
+  opacity: 0.9;
+  transform: translateY(-1px);
+}
+
+.playAllBtn:focus-visible {
+  outline: 2px solid var(--sg-accent);
+  outline-offset: 2px;
+}
+
+.playAllBtn:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.playAllBtn :deep(svg) {
+  width: 14px;
+  height: 14px;
 }
 
 .trackGrid {
@@ -729,9 +1238,16 @@ function fmtDate(ts: number): string {
   width: 100%;
 }
 
+.trackStack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
 .skeletonRow {
-  height: 56px;
-  border-radius: 10px;
+  height: 84px;
+  border-radius: 12px;
   background: var(--sg-surface);
   animation: pulse 1.4s ease-in-out infinite;
 }
@@ -743,7 +1259,7 @@ function fmtDate(ts: number): string {
   flex-wrap: wrap;
   gap: 8px;
   margin: 40px auto;
-  color: var(--sg-accent-light);
+  color: var(--sg-accent);
   text-align: center;
 }
 
@@ -755,7 +1271,7 @@ function fmtDate(ts: number): string {
 
 .retryBtn {
   padding: 6px 14px;
-  border: 2px solid var(--sg-accent);
+  border: 0;
   border-radius: 9px;
   background: var(--sg-accent);
   color: var(--sg-page-bg);
@@ -771,7 +1287,7 @@ function fmtDate(ts: number): string {
 }
 
 .retryBtn:focus-visible {
-  outline: 2px solid var(--sg-accent-light);
+  outline: 2px solid var(--sg-accent);
   outline-offset: 2px;
 }
 
@@ -810,44 +1326,354 @@ function fmtDate(ts: number): string {
   height: 22px;
 }
 
-/* ------------------------------ discover ---------------------------- */
+/* ----------------------- search category tabs ----------------------- */
 
-.chips {
+.categoryTabs {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 18px;
+  gap: 21px;
+  padding: 0 0 10px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--sg-border);
 }
 
-.chip {
-  min-height: 38px;
-  padding: 0 16px;
-  border: 1px solid var(--sg-border);
-  border-radius: 999px;
-  background: var(--sg-surface);
+.categoryTab {
+  position: relative;
+  padding: 5.6px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--sg-text-muted);
   font-family: inherit;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 14.7px;
+  font-weight: 500;
   cursor: pointer;
-  transition: background-color 0.15s ease-out, color 0.15s ease-out, border-color 0.15s ease-out;
+  transition: color 0.15s ease-out;
 }
 
-.chip:hover {
+.categoryTab:hover {
+  color: var(--sg-text);
+}
+
+.categoryTab:focus-visible {
+  outline: 2px solid var(--sg-accent);
+  outline-offset: 2px;
+}
+
+.categoryTab.active {
+  color: var(--sg-text);
+  font-weight: 600;
+}
+
+.categoryTab.active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -11px;
+  height: 2px;
+  background: var(--sg-accent);
+  border-radius: 2px;
+}
+
+/* ------------------------------- albums ----------------------------- */
+
+.albumGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 156px), 1fr));
+  gap: 24px;
+  width: 100%;
+}
+
+.albumCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  padding: 16px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--sg-surface);
+  color: var(--sg-text);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease-out, border-color 0.15s ease-out;
+}
+
+.albumCard:hover {
+  background: var(--sg-surface-hover);
+  border-color: var(--sg-border);
+}
+
+.albumCard:focus-visible {
+  outline: 2px solid var(--sg-accent);
+  outline-offset: 2px;
+}
+
+.albumCover {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 12px;
+  background-color: var(--sg-surface-raised);
+  background-size: cover;
+  background-position: center;
+}
+
+.albumTitle {
+  overflow: hidden;
+  color: var(--sg-text);
+  font-size: 13.4px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.albumMeta {
+  overflow: hidden;
+  color: var(--sg-text-muted);
+  font-size: 11.5px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ------------------------------ artists ----------------------------- */
+
+.artistGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  gap: 24px;
+  width: 100%;
+}
+
+.artistCard {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 16px;
+  box-sizing: border-box;
+  padding: 16px 24px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--sg-surface);
+  color: var(--sg-text);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease-out;
+}
+
+.artistCard:hover {
+  background: var(--sg-surface-hover);
+}
+
+.artistCard:focus-visible {
+  outline: 2px solid var(--sg-accent);
+  outline-offset: 2px;
+}
+
+.artistAvatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 64px;
+  height: 64px;
+  border-radius: 999px;
+  color: #ffffff;
+  font-size: 20px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+
+.artistBody {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.artistName {
+  overflow: hidden;
+  color: var(--sg-text);
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artistMeta {
+  overflow: hidden;
+  color: var(--sg-text-muted);
+  font-size: 12px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --------------------------- detail views --------------------------- */
+
+.detailBack {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 18px 0 14px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--sg-text-muted);
+  font-family: inherit;
+  font-size: 13.6px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease-out, color 0.15s ease-out;
+}
+
+.detailBack:hover {
   background: var(--sg-surface-hover);
   color: var(--sg-text);
 }
 
-.chip:focus-visible {
-  outline: 2px solid var(--sg-accent-light);
+.detailBack:focus-visible {
+  outline: 2px solid var(--sg-accent);
   outline-offset: 2px;
 }
 
-.chip.active,
-.chip.active:hover {
+.detailBack :deep(svg) {
+  width: 16px;
+  height: 16px;
+}
+
+.albumHero {
+  display: grid;
+  grid-template-columns: 104px 1fr;
+  gap: 16px;
+  align-items: center;
+  padding: 18px;
+}
+
+.albumHeroCover {
+  display: block;
+  width: 104px;
+  height: 104px;
+  border-radius: 12px;
+  background: var(--sg-surface-raised);
+  object-fit: cover;
+}
+
+.albumHeroCopy,
+.artistHeroCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.detailKicker {
+  margin: 0;
+  color: var(--sg-text-muted);
+  font-size: 11.8px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.detailTitle {
+  margin: 0;
+  color: var(--sg-text);
+  font-size: 43px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.1;
+  word-break: break-word;
+}
+
+.detailMeta {
+  margin: 0;
+  color: var(--sg-text-muted);
+  font-size: 16px;
+  font-weight: 400;
+}
+
+.artistHero {
+  display: grid;
+  grid-template-columns: 168px 1fr;
+  gap: 32px;
+  align-items: center;
+  padding: 32px;
+}
+
+.artistHeroAvatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 168px;
+  height: 168px;
+  border-radius: 999px;
+  color: #ffffff;
+  font-size: 48px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+
+.followBtn {
+  align-self: flex-start;
+  margin-top: 6px;
+  padding: 8px 12px;
+  border: 1px solid var(--sg-border);
+  border-radius: 8px;
+  background: var(--sg-surface);
+  color: var(--sg-text);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease-out, border-color 0.15s ease-out;
+}
+
+.followBtn:hover {
+  background: var(--sg-surface-hover);
   border-color: var(--sg-accent);
-  background: var(--sg-accent);
-  color: var(--sg-page-bg);
+}
+
+.followBtn:focus-visible {
+  outline: 2px solid var(--sg-accent);
+  outline-offset: 2px;
+}
+
+@media (max-width: 600px) {
+  .detailTitle {
+    font-size: 32px;
+  }
+
+  .albumHero {
+    grid-template-columns: 88px 1fr;
+    gap: 12px;
+    padding: 12px 0;
+  }
+
+  .albumHeroCover {
+    width: 88px;
+    height: 88px;
+  }
+
+  .artistHero {
+    grid-template-columns: 120px 1fr;
+    gap: 20px;
+    padding: 18px 0;
+  }
+
+  .artistHeroAvatar {
+    width: 120px;
+    height: 120px;
+    font-size: 36px;
+  }
 }
 
 /* ----------------------------- playlists ---------------------------- */
@@ -903,7 +1729,7 @@ function fmtDate(ts: number): string {
 }
 
 .createBtn:focus-visible {
-  outline: 2px solid var(--sg-accent-light);
+  outline: 2px solid var(--sg-accent);
   outline-offset: 2px;
 }
 
@@ -947,7 +1773,7 @@ function fmtDate(ts: number): string {
 }
 
 .playlistCard:focus-visible {
-  outline: 2px solid var(--sg-accent-light);
+  outline: 2px solid var(--sg-accent);
   outline-offset: 2px;
 }
 
@@ -1012,7 +1838,7 @@ function fmtDate(ts: number): string {
 
 .backBtn:focus-visible,
 .dangerBtn:focus-visible {
-  outline: 2px solid var(--sg-accent-light);
+  outline: 2px solid var(--sg-accent);
   outline-offset: 2px;
 }
 
@@ -1061,7 +1887,7 @@ function fmtDate(ts: number): string {
 
 .removeBtn:focus-visible {
   opacity: 1;
-  outline: 2px solid var(--sg-accent-light);
+  outline: 2px solid var(--sg-accent);
   outline-offset: -2px;
 }
 
@@ -1111,7 +1937,7 @@ function fmtDate(ts: number): string {
   }
 
   .tab,
-  .chip,
+  .categoryTab,
   .retryBtn,
   .createBtn,
   .playlistCard,
@@ -1119,8 +1945,17 @@ function fmtDate(ts: number): string {
   .dangerBtn,
   .removeBtn,
   .clearBtn,
-  .searchForm {
+  .searchForm,
+  .playAllBtn,
+  .followBtn,
+  .albumCard,
+  .artistCard,
+  .detailBack {
     transition: none;
+  }
+
+  .playAllBtn:hover:not(:disabled) {
+    transform: none;
   }
 }
 
