@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   Clock3,
   Heart,
-  Play,
   Search,
   TriangleAlert,
   X,
@@ -309,11 +308,6 @@ function playFrom(list: Track[], index: number, source: string) {
   playTracks(list, index, source);
 }
 
-function playAll(list: Track[], source: string) {
-  if (!list.length) return;
-  playTracks(list, 0, source);
-}
-
 const likedTracks = computed(() => music.liked);
 const historyTracks = computed(() => music.history.map((h) => h.track));
 
@@ -414,15 +408,6 @@ onMounted(() => {
 
         <div class="sectionHead">
           <h2 class="sectionTitle">New music</h2>
-          <button
-            class="playAllBtn"
-            type="button"
-            :disabled="!newMusic.length"
-            @click="playAll(newMusic, 'New music')"
-          >
-            <Play aria-hidden="true" />
-            <span>Play all</span>
-          </button>
         </div>
 
         <div v-if="newMusicLoading" class="trackGrid" aria-hidden="true">
@@ -1002,43 +987,6 @@ onMounted(() => {
   text-transform: uppercase;
 }
 
-.playAllBtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: 0 0 auto;
-  padding: 8px 24px;
-  border: 0;
-  border-radius: 12px;
-  background: var(--sg-accent);
-  color: var(--sg-page-bg);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: opacity 0.15s ease-out, transform 0.15s ease-out;
-}
-
-.playAllBtn:hover:not(:disabled) {
-  opacity: 0.9;
-  transform: translateY(-1px);
-}
-
-.playAllBtn:focus-visible {
-  outline: 2px solid var(--sg-accent);
-  outline-offset: 2px;
-}
-
-.playAllBtn:disabled {
-  cursor: default;
-  opacity: 0.45;
-}
-
-.playAllBtn :deep(svg) {
-  width: 14px;
-  height: 14px;
-}
-
 .trackGrid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
@@ -1525,7 +1473,6 @@ onMounted(() => {
   .retryBtn,
   .clearBtn,
   .searchForm,
-  .playAllBtn,
   .followBtn,
   .albumCard,
   .artistCard,
