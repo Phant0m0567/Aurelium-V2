@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ParticleBackground from '@/components/ParticleBackground.vue';
 import Sidebar from '@/components/Sidebar.vue';
+import MusicPlayer from '@/components/MusicPlayer.vue';
 import { RouterView } from 'vue-router';
 </script>
 
@@ -11,6 +12,7 @@ import { RouterView } from 'vue-router';
     <main class="app-content">
       <RouterView />
     </main>
+    <MusicPlayer />
   </div>
 </template>
 <style scoped>
