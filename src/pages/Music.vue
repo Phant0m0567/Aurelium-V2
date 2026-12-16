@@ -374,9 +374,7 @@ onMounted(() => {
       <!-- Home -->
       <section v-if="tab === 'home'" class="tabPanel" role="tabpanel" aria-labelledby="music-tab-home">
         <div class="hero">
-          <p class="kicker">Listen</p>
           <h1 class="heroTitle">Music</h1>
-          <p class="heroSub">Choose a track, keep the queue going, or search for something else.</p>
         </div>
 
         <h2 class="sectionTitle">Trending Songs</h2>
@@ -954,31 +952,13 @@ onMounted(() => {
   padding: 30px 0 26px;
 }
 
-.kicker {
-  margin: 0 0 6px;
-  color: var(--sg-text-muted);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
 .heroTitle {
-  margin: 0 0 8px;
+  margin: 0;
   color: var(--sg-text);
   font-size: 43px;
   font-weight: 700;
   letter-spacing: -0.01em;
   line-height: 1.1;
-}
-
-.heroSub {
-  margin: 0;
-  max-width: 520px;
-  color: var(--sg-text-muted);
-  font-size: 16px;
-  font-weight: 400;
-  line-height: 1.5;
 }
 
 .compactHeroTitle {
