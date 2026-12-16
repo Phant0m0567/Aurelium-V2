@@ -377,8 +377,6 @@ onMounted(() => {
           <h1 class="heroTitle">Music</h1>
         </div>
 
-        <h2 class="sectionTitle">Trending Songs</h2>
-
         <div v-if="trendingLoading" class="trackGrid" aria-hidden="true">
           <div
             v-for="i in 10"
@@ -812,7 +810,6 @@ onMounted(() => {
   gap: 12px;
   box-sizing: border-box;
   padding: 16px 0 12px;
-  border-bottom: 1px solid color-mix(in srgb, var(--sg-border) 60%, transparent);
   background: color-mix(in srgb, var(--sg-page-bg) 82%, transparent);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -878,16 +875,20 @@ onMounted(() => {
   gap: 10px;
   box-sizing: border-box;
   width: 100%;
-  min-height: 48px;
-  padding: 10px 24px;
+  height: 48px;
+  padding: 0 18px;
   border: 1px solid var(--sg-border);
-  border-radius: 999px;
+  border-radius: 14px;
   background: var(--sg-surface);
-  transition: border-color 0.15s ease-out;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
+  transition: border-color 0.15s ease-out, box-shadow 0.15s ease-out;
 }
 
 .searchForm:focus-within {
   border-color: color-mix(in srgb, var(--sg-accent) 45%, var(--sg-border));
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--sg-accent) 28%, transparent),
+    0 6px 16px rgba(0, 0, 0, 0.22);
 }
 
 .searchIcon {
@@ -904,7 +905,7 @@ onMounted(() => {
   background: transparent;
   color: var(--sg-text);
   font-family: inherit;
-  font-size: 15px;
+  font-size: 16px;
 }
 
 .searchForm input:focus {
