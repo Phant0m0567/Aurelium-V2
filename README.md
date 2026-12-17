@@ -40,7 +40,4 @@
 
 ## Credits
 
-[Phant0m0565](https://github.com/phant0m0567) - Owner
-<br>
-[Jayzcool](https://github.com/chicken-go-crazy) - Developer
 
