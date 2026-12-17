@@ -20,6 +20,11 @@ const router = createRouter({
       component: () => import('@/pages/Watch.vue'),
     },
     {
+      path: '/music',
+      name: 'music',
+      component: () => import('@/pages/Music.vue'),
+    },
+    {
       path: '/cloud',
       name: 'cloud',
       component: () => import('@/pages/Cloud.vue'),

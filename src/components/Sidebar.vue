@@ -34,9 +34,9 @@ import { RouterLink } from 'vue-router';
          <Play />
       </RouterLink>
 
-      <button type="button" class="sg-rail-btn" aria-label="Music">
+      <RouterLink to="/music" class="sg-rail-btn" exact-active-class="active" aria-label="Music">
          <EighthNote />
-      </button>
+      </RouterLink>
       <RouterLink to="/chat" class="sg-rail-btn" exact-active-class="active" aria-label="Chat">
          <MessageSquare />
       </RouterLink>
