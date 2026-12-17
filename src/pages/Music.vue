@@ -98,7 +98,7 @@ async function loadTrending() {
     trending.value = chart;
   } catch {
     if (token !== trendingToken) return;
-    trendingError.value = 'Trending songs failed to load.';
+    trendingError.value = 'Songs failed to load.';
   } finally {
     if (token === trendingToken) trendingLoading.value = false;
   }
